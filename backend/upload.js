@@ -1,8 +1,10 @@
 /**
  * upload.js
  * Middleware multer untuk upload foto produk ke folder uploads/products/.
- * Menyimpan file dengan nama unik (UUID + ekstensi asli) agar tidak bentrok.
- * Menolak file selain gambar dan ukuran > 5 MB.
+ * Buffer disimpan di memory (multer.memoryStorage), lalu diproses sharp:
+ * resize maksimal lebar 1000px (withoutEnlargement), konversi ke .webp quality 80,
+ * dan disimpan dengan nama unik (UUID + .webp) ke folder uploads/products/.
+ * Menolak file selain gambar JPG/PNG/WEBP dan ukuran > 5 MB.
  */
 const path = require("node:path");
 const fs = require("node:fs");
@@ -10,39 +12,62 @@ const {randomUUID} = require("node:crypto");
 
 // multer akan diinstall sebagai dependency
 const multer = require("multer");
+const sharp = require("sharp");
 
 const UPLOAD_DIR = path.resolve(__dirname, "..", "uploads", "products");
 
 // Pastikan folder upload selalu ada
 fs.mkdirSync(UPLOAD_DIR, {recursive: true});
 
+// Pesan validasi foto konsisten untuk backend & frontend.
+const PHOTO_ERROR_MESSAGE = "Gagal: Ukuran foto maksimal 5 MB dan format harus JPG/PNG/WEBP.";
+
+// Hanya JPG/PNG/WEBP (tanpa GIF).
 const ALLOWED_TYPES = new Set([
   "image/jpeg",
-  "image/jpg",
   "image/png",
-  "image/webp",
-  "image/gif"
+  "image/webp"
 ]);
+
+const ALLOWED_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
 
-const storage = multer.diskStorage({
-  destination(req, file, callback) {
-    callback(null, UPLOAD_DIR);
-  },
-  filename(req, file, callback) {
-    const ext = path.extname(file.originalname).toLowerCase() || ".jpg";
-    callback(null, `${randomUUID()}${ext}`);
-  }
-});
+const MAX_WIDTH = 1000;      // resize maksimal lebar 1000px
+const WEBP_QUALITY = 80;     // konversi .webp quality 80
+
+// Simpan di memory; proses sharp setelahnya.
+const storage = multer.memoryStorage();
 
 function fileFilter(req, file, callback) {
-  if (!ALLOWED_TYPES.has(file.mimetype)) {
-    return callback(new Error("Hanya file gambar (JPEG, PNG, WebP, GIF) yang diperbolehkan."));
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  if (!ALLOWED_TYPES.has(file.mimetype) || !ALLOWED_EXTENSIONS.has(ext)) {
+    return callback(new Error(PHOTO_ERROR_MESSAGE));
   }
   callback(null, true);
 }
 
 const uploadSingle = multer({storage, fileFilter, limits: {fileSize: MAX_SIZE}}).single("photo");
 
-module.exports = {uploadSingle, UPLOAD_DIR};
+// Proses buffer gambar dengan sharp -> .webp, simpan ke folder uploads/products/.
+async function saveImageAsWebp(file, destDir = UPLOAD_DIR) {
+  if (!file || !file.buffer) throw new Error("Tidak ada file gambar untuk diproses.");
+  await fs.promises.mkdir(destDir, {recursive: true});
+  const filename = `${randomUUID()}.webp`;
+  const absolutePath = path.join(destDir, filename);
+  await sharp(file.buffer)
+    .rotate()                                   // auto-orientasi EXIF
+    .resize({width: MAX_WIDTH, withoutEnlargement: true})
+    .webp({quality: WEBP_QUALITY})
+    .toFile(absolutePath);
+  const stat = await fs.promises.stat(absolutePath);
+  return {
+    filename,
+    absolutePath,
+    urlPath: `/uploads/products/${filename}`,
+    size: stat.size,
+    mimetype: "image/webp"
+  };
+}
+
+module.exports = {uploadSingle, UPLOAD_DIR, PHOTO_ERROR_MESSAGE, MAX_SIZE, saveImageAsWebp, MAX_WIDTH, WEBP_QUALITY};

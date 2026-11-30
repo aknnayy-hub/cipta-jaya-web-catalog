@@ -176,6 +176,142 @@ test("product validation rejects invalid quantities and prices", () => {
   assert.ok(validateProduct({name: "x", sku: "x", category: "x", price: 10, wholesalePrice: 8}).error);
 });
 
+async function adminProductApp(pool) {
+  const app = createApp({
+    pool,
+    sessionStore: new session.MemoryStore(),
+    env: {SESSION_SECRET: "test-session-secret-with-more-than-32-characters", WHATSAPP_NUMBER: "6281234567890"}
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const login = await fetch(`${base}/api/admin/login`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({username: "test-admin", password: adminPassword})
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  return {server, base, cookie};
+}
+
+const validProductBody = {
+  name: "Semen Uji",
+  sku: "SMN-UJI-001",
+  category: "Semen & Perekat",
+  unit: "sak",
+  price: 50000,
+  stockQty: 10
+};
+
+test("product validation names the exact field that must be filled correctly", () => {
+  const base = {name: "Semen", sku: "SMN-1", category: "Semen", unit: "sak", price: 1000, stockQty: 5};
+  assert.ok(validateProduct({...base, name: ""}).error.includes("Nama produk"));
+  assert.ok(validateProduct({...base, sku: ""}).error.includes("SKU"));
+  assert.ok(validateProduct({...base, category: ""}).error.includes("Kategori"));
+  assert.ok(validateProduct({...base, unit: ""}).error.includes("Satuan"));
+  assert.ok(validateProduct({...base, price: ""}).error.includes("Harga satuan"));
+  assert.ok(validateProduct({...base, price: 0}).error.includes("Harga satuan"));
+  assert.ok(validateProduct({...base, price: -5}).error.includes("Harga satuan"));
+  assert.ok(validateProduct({...base, stockQty: ""}).error.includes("Stok"));
+  assert.ok(validateProduct({...base, stockQty: -1}).error.includes("Stok"));
+  assert.equal(validateProduct(base).error, undefined);
+});
+
+test("duplicate product name returns 400 with a specific message, excluding self on edit", async t => {
+  const seen = [];
+  const pool = {
+    async execute(sql, params) {
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.includes("FROM products WHERE name")) { seen.push({sql, params}); return [[{id: "other-product"}], []]; }
+      return [[], []];
+    }
+  };
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+
+  const create = await fetch(`${base}/api/admin/products`, {
+    method: "POST", headers: {"Content-Type": "application/json", Cookie: cookie}, body: JSON.stringify(validProductBody)
+  });
+  assert.equal(create.status, 400);
+  assert.equal((await create.json()).message, "Gagal: Nama produk sudah terdaftar.");
+
+  const update = await fetch(`${base}/api/admin/products/abc-123`, {
+    method: "PUT", headers: {"Content-Type": "application/json", Cookie: cookie}, body: JSON.stringify(validProductBody)
+  });
+  assert.equal(update.status, 400);
+  assert.equal((await update.json()).message, "Gagal: Nama produk sudah terdaftar.");
+  // Pengecekan duplikat nama saat edit mengecualikan produk itu sendiri.
+  assert.ok(seen.some(call => call.sql.includes("id <> ?") && call.params.includes("abc-123")));
+});
+
+test("duplicate SKU (ER_DUP_ENTRY) returns 400 with a specific message", async t => {
+  const pool = {
+    async execute(sql) {
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.includes("FROM products WHERE name")) return [[], []];
+      if (sql.startsWith("INSERT INTO products") || sql.startsWith("UPDATE products")) {
+        throw Object.assign(new Error("Duplicate entry 'SMN-UJI-001' for key 'products.sku'"), {code: "ER_DUP_ENTRY"});
+      }
+      return [[], []];
+    }
+  };
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+
+  const create = await fetch(`${base}/api/admin/products`, {
+    method: "POST", headers: {"Content-Type": "application/json", Cookie: cookie}, body: JSON.stringify(validProductBody)
+  });
+  assert.equal(create.status, 400);
+  assert.equal((await create.json()).message, "Gagal: Kode SKU sudah digunakan oleh produk lain.");
+
+  const update = await fetch(`${base}/api/admin/products/abc-123`, {
+    method: "PUT", headers: {"Content-Type": "application/json", Cookie: cookie}, body: JSON.stringify(validProductBody)
+  });
+  assert.equal(update.status, 400);
+  assert.equal((await update.json()).message, "Gagal: Kode SKU sudah digunakan oleh produk lain.");
+});
+
+test("database errors return a readable original message instead of a bare 500", async t => {
+  const pool = {
+    async execute(sql) {
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.includes("FROM products WHERE name")) throw new Error("connect ECONNREFUSED 127.0.0.1:3306");
+      return [[], []];
+    }
+  };
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+
+  const response = await fetch(`${base}/api/admin/products`, {
+    method: "POST", headers: {"Content-Type": "application/json", Cookie: cookie}, body: JSON.stringify(validProductBody)
+  });
+  assert.equal(response.status, 500);
+  const payload = await response.json();
+  assert.match(payload.message, /ECONNREFUSED/);
+  assert.ok(payload.message.length > "Terjadi kesalahan server.".length);
+});
+
+test("photo upload rejects non-image format and files over 5 MB with a specific message", async t => {
+  const pool = {async execute(sql) { if (sql.includes("FROM admins")) return [[adminRow], []]; return [[], []]; }};
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+  const PHOTO_ERROR = "Gagal: Ukuran foto maksimal 5 MB dan format harus JPG/PNG/WEBP.";
+
+  // Format bukan gambar / ekstensi tidak diizinkan.
+  const wrongType = new FormData();
+  wrongType.append("photo", new Blob([new Uint8Array(16)], {type: "image/gif"}), "foto.gif");
+  const wrongTypeRes = await fetch(`${base}/api/admin/upload`, {method: "POST", headers: {Cookie: cookie}, body: wrongType});
+  assert.equal(wrongTypeRes.status, 400);
+  assert.equal((await wrongTypeRes.json()).message, PHOTO_ERROR);
+
+  // Ukuran melebihi 5 MB.
+  const tooBig = new FormData();
+  tooBig.append("photo", new Blob([new Uint8Array(5 * 1024 * 1024 + 1)], {type: "image/png"}), "besar.png");
+  const tooBigRes = await fetch(`${base}/api/admin/upload`, {method: "POST", headers: {Cookie: cookie}, body: tooBig});
+  assert.equal(tooBigRes.status, 400);
+  assert.equal((await tooBigRes.json()).message, PHOTO_ERROR);
+});
+
 test("checkout stores a pending order using current stock and wholesale price", async t => {
   const pool = checkoutPool();
   const app = createApp({

@@ -61,10 +61,8 @@ const sampleProducts = [
 ];
 let products = API_ENABLED ? [] : [...sampleProducts];
 let activeCategory = "";
-let activeProduct = null;
 let loadFailed = false;
 let loading = API_ENABLED;
-let catalogMode = false;
 let searchTimeout;
 let requestNumber = 0;
 const cart = new Map();
@@ -101,6 +99,19 @@ function formatPrice(value) {
   return `Rp ${money.format(Number(value) || 0)}`;
 }
 
+function isOutOfStock(product) {
+  if (!product) return false;
+  if (product.inStock === false || product.in_stock === false) return true;
+
+  const status = String(product.status || product.stockStatus || product.availability || "").toLowerCase();
+  if (status.includes("stok habis") || status === "out of stock" || status === "out-of-stock" || status === "habis") return true;
+
+  const rawStockQty = product.stockQty ?? product.stock_qty ?? product.stock ?? null;
+  if (rawStockQty == null || rawStockQty === "") return false;
+  const stockQty = Number(rawStockQty);
+  return Number.isFinite(stockQty) ? stockQty <= 0 : false;
+}
+
 function productMatchesCategory(product, category) {
   if (!category) return true;
   const key = String(product.categoryKey || "");
@@ -111,10 +122,14 @@ function productMatchesCategory(product, category) {
 
 function visibleProducts() {
   const query = searchInputs.map(input => input.value.trim().toLocaleLowerCase("id")).find(Boolean) || "";
-  return products.filter(product => {
-    const searchable = `${product.name || ""} ${product.category || ""} ${product.sku || ""}`.toLocaleLowerCase("id");
-    return productMatchesCategory(product, activeCategory) && (!query || searchable.includes(query));
-  });
+  return products
+    .filter(product => {
+      const searchable = `${product.name || ""} ${product.category || ""} ${product.sku || ""}`.toLocaleLowerCase("id");
+      // Hanya produk unggulan (is_featured / produk_unggulan == 1) yang ditampilkan di etalase.
+      const isFeatured = product.featured === true || product.is_featured === 1 || product.produk_unggulan === 1 || product.featured === 1;
+      return isFeatured && productMatchesCategory(product, activeCategory) && (!query || searchable.includes(query));
+    })
+    .sort((a, b) => Number(isOutOfStock(a)) - Number(isOutOfStock(b)));
 }
 
 function renderProducts() {
@@ -126,41 +141,28 @@ function renderProducts() {
     : "";
   document.querySelector("#noResults").hidden = loadFailed || loading || list.length > 0;
   productGrid.hidden = loadFailed;
-  productGrid.innerHTML = list.map(product => {
+  productGrid.innerHTML = list.map((product, index) => {
     const image = productImage(product.image);
     const title = escapeHtml(product.name || "Produk Cipta Jaya");
     const id = escapeHtml(product.id);
-    return `<article class="product-card">
-      <div class="product-image-wrap">${image ? `<img src="${escapeHtml(image)}" alt="${title}" loading="lazy">` : `<span class="product-image-placeholder" role="img" aria-label="Foto belum tersedia">▧</span>`}</div>
+    const outOfStock = isOutOfStock(product);
+    // Hybrid image loading: 8 produk pertama eager+high, sisanya lazy+async.
+    const imgLoading = index < 8
+      ? 'loading="eager" fetchpriority="high"'
+      : 'loading="lazy" decoding="async"';
+    // Etalase (showcase only): tanpa harga, tanpa tombol keranjang/detail. Klik kartu -> modal info.
+    return `<article class="product-card${outOfStock ? " is-out-of-stock" : ""}" data-id="${id}" role="button" tabindex="0" aria-label="Lihat detail ${title}">
+      <div class="product-image-wrap">
+        ${image ? `<img src="${escapeHtml(image)}" alt="${title}" ${imgLoading}>` : `<span class="product-image-placeholder" role="img" aria-label="Foto belum tersedia">▧</span>`}
+        ${outOfStock ? `<span class="out-of-stock-overlay">Stok Habis</span>` : ""}
+      </div>
       <div class="product-info">
         <p class="product-category">${escapeHtml(product.category || "Bahan Bangunan")}</p>
         <h3 class="product-title">${title}</h3>
         <p class="product-description">${escapeHtml(product.description || "Material bangunan berkualitas untuk kebutuhan proyek Anda.")}</p>
-        <p class="product-price">${formatPrice(product.price)} <small>/ ${escapeHtml(product.unit || "pcs")}</small></p>
-        <div class="product-actions">
-          <button class="product-action" type="button" data-action="detail" data-id="${id}">Lihat Detail</button>
-          <button class="product-action add-to-cart" type="button" data-action="add" data-id="${id}">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.5a2 2 0 0 0 2-1.6L21 8H6"></path><circle cx="10" cy="20" r="1"></circle><circle cx="18" cy="20" r="1"></circle></svg>
-            + Keranjang
-          </button>
-        </div>
       </div>
     </article>`;
   }).join("");
-}
-
-function updateCategoryCounts(counts = {}) {
-  const cards = [...document.querySelectorAll(".category-card[data-category]")];
-  for (const card of cards) {
-    const category = card.dataset.category;
-    const aliases = categoryAliases[category] || [];
-    const total = Object.entries(counts).reduce((sum, [name, count]) => {
-      const normalized = name.toLocaleLowerCase("id");
-      return sum + (category === "all" || aliases.some(alias => normalized.includes(alias)) ? Number(count) || 0 : 0);
-    }, 0);
-    const label = card.querySelector("small");
-    if (label) label.textContent = `${total} Produk`;
-  }
 }
 
 function cartProducts() {
@@ -238,6 +240,7 @@ function toast(message) {
 }
 
 function addToCart(product) {
+  if (isOutOfStock(product)) return;
   const id = String(product.id);
   const current = cart.get(id);
   cart.set(id, {product, quantity: (current?.quantity || 0) + 1});
@@ -247,7 +250,6 @@ function addToCart(product) {
 }
 
 function openProductDetails(product) {
-  activeProduct = product;
   const image = productImage(product.image);
   const detailImage = document.querySelector("#detailImage");
   detailImage.hidden = !image;
@@ -256,17 +258,8 @@ function openProductDetails(product) {
   document.querySelector("#detailCategory").textContent = product.category || "Bahan Bangunan";
   document.querySelector("#detailTitle").textContent = product.name || "Produk Cipta Jaya";
   document.querySelector("#detailDescription").textContent = product.description || "Material bangunan berkualitas untuk kebutuhan proyek Anda.";
-  document.querySelector("#detailPrice").textContent = `${formatPrice(product.price)} / ${product.unit || "pcs"}`;
+  // Modal informasional saja: tanpa harga, tanpa jumlah, tanpa keranjang.
   detailDialog.showModal();
-}
-
-function setCategory(category) {
-  activeCategory = category === "all" ? "" : category;
-  document.querySelectorAll(".category-card").forEach(button => {
-    button.classList.toggle("selected", button.dataset.category === activeCategory);
-  });
-  renderProducts();
-  if (API_ENABLED) loadProducts();
 }
 
 async function loadProducts() {
@@ -280,7 +273,7 @@ async function loadProducts() {
   renderProducts();
   const query = searchInputs.map(input => input.value.trim()).find(Boolean) || "";
   const params = new URLSearchParams({
-    featured: String(!catalogMode),
+    featured: "true",          // hanya produk unggulan (is_featured / produk_unggulan == 1)
     published: "true",
     search: query,
     category: activeCategory
@@ -293,7 +286,6 @@ async function loadProducts() {
     if (!Array.isArray(result)) throw new Error("Respons API tidak berisi daftar produk.");
     if (currentRequest !== requestNumber) return;
     products = result;
-    if (!Array.isArray(payload)) updateCategoryCounts(payload.categoryCounts || {});
     loadFailed = false;
   } catch {
     if (currentRequest !== requestNumber) return;
@@ -306,38 +298,23 @@ async function loadProducts() {
   renderCart();
 }
 
+function openCardDetails(card) {
+  const product = products.find(item => String(item.id) === String(card.dataset.id));
+  if (product) openProductDetails(product);
+}
+
+// Kartu produk diklik -> modal informasi (tanpa transaksi/keranjang).
 productGrid.addEventListener("click", event => {
-  const button = event.target.closest("button[data-action]");
-  if (!button) return;
-  const product = products.find(item => String(item.id) === button.dataset.id);
-  if (!product) return;
-  if (button.dataset.action === "detail") openProductDetails(product);
-  if (button.dataset.action === "add") addToCart(product);
+  const card = event.target.closest(".product-card");
+  if (card) openCardDetails(card);
 });
 
-document.querySelector("#categoryGrid").addEventListener("click", event => {
-  const button = event.target.closest("button[data-category]");
-  if (button) setCategory(button.dataset.category);
-});
-
-document.querySelector(".text-link[data-category]").addEventListener("click", () => {
-  setCategory("all");
-  document.querySelector("#katalog").scrollIntoView({behavior: "smooth"});
-});
-
-document.querySelector("#allCatalogButton").addEventListener("click", event => {
-  catalogMode = !catalogMode;
-  document.querySelector("#productsTitle").textContent = catalogMode
-    ? "Katalog Lengkap Bahan Bangunan"
-    : "Produk Unggulan Pilihan (Best Seller)";
-  document.querySelector(".product-heading .section-description").textContent = catalogMode
-    ? "Temukan material konstruksi berkualitas untuk kebutuhan rumah dan proyek Anda."
-    : "Material konstruksi utama berstatus \"Dipublikasikan\" yang paling sering dipesan proyek.";
-  event.currentTarget.firstChild.textContent = catalogMode
-    ? "Kembali ke Produk Unggulan "
-    : "Buka Katalog Lengkap (140+ Produk) ";
-  loadProducts();
-  document.querySelector("#katalog").scrollIntoView({behavior: "smooth"});
+productGrid.addEventListener("keydown", event => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const card = event.target.closest(".product-card");
+  if (!card) return;
+  event.preventDefault();
+  openCardDetails(card);
 });
 
 for (const input of searchInputs) {
@@ -377,10 +354,6 @@ document.querySelector("#openCart").addEventListener("click", () => {
 });
 document.querySelector("#closeCart").addEventListener("click", () => cartDialog.close());
 document.querySelector("#closeDetail").addEventListener("click", () => detailDialog.close());
-document.querySelector("#detailAdd").addEventListener("click", () => {
-  if (activeProduct) addToCart(activeProduct);
-  detailDialog.close();
-});
 
 document.querySelector("#cartItems").addEventListener("click", event => {
   const button = event.target.closest("button[data-action]");

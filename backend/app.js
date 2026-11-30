@@ -5,11 +5,15 @@ const session = require("express-session");
 const helmet = require("helmet");
 const {rateLimit} = require("express-rate-limit");
 const {randomUUID} = require("node:crypto");
-const {uploadSingle} = require("./upload");
+const {uploadSingle, PHOTO_ERROR_MESSAGE, saveImageAsWebp} = require("./upload");
 
 const FRONTEND_ROOT = path.resolve(__dirname, "..", "frontend");
 const UPLOADS_ROOT = path.resolve(__dirname, "..", "uploads");
 const SESSION_MAX_AGE = 8 * 60 * 60 * 1000;
+
+// Pesan error produk yang spesifik & konsisten (frontend membaca `message`/`error`).
+const DUPLICATE_SKU_MESSAGE = "Gagal: Kode SKU sudah digunakan oleh produk lain.";
+const DUPLICATE_NAME_MESSAGE = "Gagal: Nama produk sudah terdaftar.";
 const CATEGORY_SEARCH = {
   "Semen & Pasir": ["semen", "mortar", "pasir", "perekat", "acian"],
   "Besi & Baja": ["besi", "baja", "tulangan", "kawat"],
@@ -54,28 +58,43 @@ function productView(row) {
 
 function validateProduct(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    return {error: "Data produk tidak valid."};
+    return {error: "Gagal: Data produk tidak valid."};
   }
-  const name = String(input.name || "").trim();
-  const sku = String(input.sku || "").trim();
-  const category = String(input.category || "").trim();
-  const unit = String(input.unit || "pcs").trim();
-  const price = Number(input.price);
-  const stockQty = input.stockQty == null
-    ? (input.inStock === true ? 1 : 0)
-    : Number(input.stockQty);
-  if (!name || name.length > 180 || !sku || sku.length > 80
-      || !category || category.length > 100 || !unit || unit.length > 40) {
-    return {error: "Nama, SKU, kategori, dan satuan wajib diisi dengan panjang yang valid."};
+  const name = String(input.name ?? "").trim();
+  const sku = String(input.sku ?? "").trim();
+  const category = String(input.category ?? "").trim();
+  const unit = String(input.unit ?? "").trim();
+
+  // Kolom wajib: sebutkan kolom mana yang harus diisi dengan benar.
+  if (!name) return {error: "Gagal: Nama produk wajib diisi dengan benar."};
+  if (name.length > 180) return {error: "Gagal: Nama produk maksimal 180 karakter."};
+  if (!sku) return {error: "Gagal: SKU wajib diisi dengan benar."};
+  if (sku.length > 80) return {error: "Gagal: SKU maksimal 80 karakter."};
+  if (!category) return {error: "Gagal: Kategori wajib diisi dengan benar."};
+  if (category.length > 100) return {error: "Gagal: Kategori maksimal 100 karakter."};
+  if (!unit) return {error: "Gagal: Satuan wajib diisi dengan benar."};
+  if (unit.length > 40) return {error: "Gagal: Satuan maksimal 40 karakter."};
+
+  const rawPrice = input.price;
+  const priceMissing = rawPrice === null || rawPrice === undefined
+    || (typeof rawPrice === "string" && rawPrice.trim() === "");
+  const price = Number(rawPrice);
+  if (priceMissing || !Number.isSafeInteger(price) || price <= 0) {
+    return {error: "Gagal: Harga satuan wajib diisi dengan angka bulat lebih dari 0."};
   }
-  if (!Number.isSafeInteger(price) || price < 0
-      || !Number.isSafeInteger(stockQty) || stockQty < 0 || stockQty > 4294967295) {
-    return {error: "Harga dan jumlah stok harus berupa bilangan bulat non-negatif."};
+
+  const rawStock = input.stockQty;
+  const stockMissing = rawStock === null || rawStock === undefined
+    || (typeof rawStock === "string" && rawStock.trim() === "");
+  const stockQty = Number(rawStock);
+  if (stockMissing || !Number.isSafeInteger(stockQty) || stockQty < 0 || stockQty > 4294967295) {
+    return {error: "Gagal: Stok wajib diisi dengan angka bulat tidak negatif (0 atau lebih)."};
   }
-  const description = String(input.description || "").trim();
-  const image = String(input.image || "").trim();
+
+  const description = String(input.description ?? "").trim();
+  const image = String(input.image ?? "").trim();
   if (description.length > 10000 || image.length > 2048) {
-    return {error: "Deskripsi atau URL gambar terlalu panjang."};
+    return {error: "Gagal: Deskripsi atau URL gambar terlalu panjang."};
   }
   const wholesalePrice = input.wholesalePrice == null || input.wholesalePrice === ""
     ? null
@@ -125,7 +144,14 @@ function createApp({pool, sessionStore, env = process.env}) {
   const app = express();
   app.disable("x-powered-by");
   if (env.TRUST_PROXY) app.set("trust proxy", Number(env.TRUST_PROXY) || env.TRUST_PROXY);
-  app.use(helmet());
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        // Izinkan embed Google Maps (frame-src) agar <iframe> tidak diblokir CSP.
+        frameSrc: ["'self'", "https://www.google.com", "https://maps.google.com"]
+      }
+    }
+  }));
   app.use(express.json({limit: "64kb"}));
   app.use(session({
     name: "cipta_jaya_session",
@@ -358,13 +384,32 @@ function createApp({pool, sessionStore, env = process.env}) {
       next(error);
     }
   });
-  app.post("/api/admin/products", requireAdmin, async (req, res, next) => {
+  // Nama produk yang sama persis tidak boleh ada dua; saat edit, kecualikan produk itu sendiri.
+  async function findDuplicateName(name, excludeId = null) {
+    if (excludeId === null) {
+      const [rows] = await pool.execute("SELECT id FROM products WHERE name COLLATE utf8mb4_bin = ? LIMIT 1", [name]);
+      return rows.length > 0;
+    }
+    const [rows] = await pool.execute(
+      "SELECT id FROM products WHERE name COLLATE utf8mb4_bin = ? AND id <> ? LIMIT 1", [name, excludeId]
+    );
+    return rows.length > 0;
+  }
+
+  const respondProductError = (res, message, field, status = 400) =>
+    res.status(status).json({message, error: message, ...(field ? {field} : {})});
+
+  async function handleCreateProduct(req, res, next) {
     const result = validateProduct(req.body);
-    if (result.error) return res.status(400).json({message: result.error});
+    if (result.error) return respondProductError(res, result.error, null);
     const product = result.product;
     const id = randomUUID();
     const baseSlug = slugify(product.name);
     try {
+      // Cek duplikat nama terlebih dahulu.
+      if (await findDuplicateName(product.name)) {
+        return respondProductError(res, DUPLICATE_NAME_MESSAGE, "name");
+      }
       const [existing] = await pool.execute("SELECT id FROM products WHERE slug = ? LIMIT 1", [baseSlug]);
       const slug = existing.length ? `${baseSlug}-${id.slice(0, 8)}` : baseSlug;
       await pool.execute(
@@ -379,15 +424,22 @@ function createApp({pool, sessionStore, env = process.env}) {
       const [rows] = await pool.execute("SELECT * FROM products WHERE id = ?", [id]);
       res.status(201).json({data: productView(rows[0])});
     } catch (error) {
-      if (error.code === "ER_DUP_ENTRY") return res.status(409).json({message: "SKU tersebut sudah digunakan."});
-      next(error);
+      // Duplikat (mis. SKU unik) -> 400 pesan spesifik, bukan status 500.
+      if (error.code === "ER_DUP_ENTRY") return respondProductError(res, DUPLICATE_SKU_MESSAGE, "sku");
+      return next(error);
     }
-  });
-  app.put("/api/admin/products/:id", requireAdmin, async (req, res, next) => {
+  }
+
+  async function handleUpdateProduct(req, res, next) {
     const result = validateProduct(req.body);
-    if (result.error) return res.status(400).json({message: result.error});
+    if (result.error) return respondProductError(res, result.error, null);
     const product = result.product;
+    const id = String(req.params.id);
     try {
+      // Cek duplikat nama terlebih dahulu, kecualikan produk itu sendiri.
+      if (await findDuplicateName(product.name, id)) {
+        return respondProductError(res, DUPLICATE_NAME_MESSAGE, "name");
+      }
       await pool.execute(
         `UPDATE products SET name = ?, sku = ?, category = ?, description = ?, price = ?,
           wholesale_price = ?, wholesale_min = ?, unit = ?, stock_qty = ?, image = ?,
@@ -396,16 +448,42 @@ function createApp({pool, sessionStore, env = process.env}) {
         [product.name, product.sku, product.category, product.description, product.price,
           product.wholesalePrice, product.wholesaleMin, product.unit, product.stockQty, product.image,
           product.gallery, product.benefits, product.specifications, product.featured, product.published,
-          String(req.params.id)]
+          id]
       );
-      const [rows] = await pool.execute("SELECT * FROM products WHERE id = ?", [String(req.params.id)]);
+      const [rows] = await pool.execute("SELECT * FROM products WHERE id = ?", [id]);
       if (!rows.length) return res.status(404).json({message: "Produk tidak ditemukan."});
       res.json({data: productView(rows[0])});
     } catch (error) {
-      if (error.code === "ER_DUP_ENTRY") return res.status(409).json({message: "SKU tersebut sudah digunakan."});
-      next(error);
+      if (error.code === "ER_DUP_ENTRY") return respondProductError(res, DUPLICATE_SKU_MESSAGE, "sku");
+      return next(error);
     }
-  });
+  }
+
+  // Middleware opsional: terima foto produk (multipart field `photo`) bersamaan dengan data produk.
+  // Validasi ukuran > 5 MB / format bukan JPG/PNG/WEBP -> 400 PHOTO_ERROR_MESSAGE. JSON tetap didukung.
+  function withOptionalProductPhoto(req, res, next) {
+    uploadSingle(req, res, async (error) => {
+      if (error) {
+        return res.status(400).json({message: PHOTO_ERROR_MESSAGE, error: PHOTO_ERROR_MESSAGE});
+      }
+      if (req.file) {
+        try {
+          // multer.memoryStorage + sharp -> .webp max 1000px quality 80 -> uploads/products/
+          const saved = await saveImageAsWebp(req.file);
+          req.body = {...(req.body || {}), image: saved.urlPath};
+        } catch (sharpError) {
+          return next(sharpError);
+        }
+      }
+      next();
+    });
+  }
+
+  app.post("/api/admin/products", requireAdmin, withOptionalProductPhoto, handleCreateProduct);
+  app.put("/api/admin/products/:id", requireAdmin, withOptionalProductPhoto, handleUpdateProduct);
+  // Alias sesuai penamaan endpoint pada permintaan (tetap dilindungi admin).
+  app.post("/api/products", requireAdmin, withOptionalProductPhoto, handleCreateProduct);
+  app.put("/api/products/:id", requireAdmin, withOptionalProductPhoto, handleUpdateProduct);
   app.patch("/api/admin/products/:id", requireAdmin, async (req, res, next) => {
     const allowed = {
       featured: ["featured", value => isBoolean(value) ? Number(value) : null],
@@ -536,24 +614,32 @@ function createApp({pool, sessionStore, env = process.env}) {
 
   // === Upload foto produk (admin only) ===
   app.post("/api/admin/upload", requireAdmin, (req, res, next) => {
-    uploadSingle(req, res, (error) => {
+    uploadSingle(req, res, async (error) => {
       if (error) {
-        const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
-        return res.status(status).json({message: error.message || "Upload gagal."});
+        // Ukuran > 5 MB atau format bukan JPG/PNG/WEBP -> pesan spesifik.
+        const message = (error.code === "LIMIT_FILE_SIZE" || error.message === PHOTO_ERROR_MESSAGE || !error.message)
+          ? PHOTO_ERROR_MESSAGE
+          : (error.code && String(error.code).startsWith("LIMIT_") ? PHOTO_ERROR_MESSAGE : error.message);
+        return res.status(400).json({message, error: message});
       }
       if (!req.file) {
         return res.status(400).json({message: "Tidak ada file yang diunggah."});
       }
-      // Kembalikan path relatif yang bisa langsung dipakai sebagai src gambar
-      const relativePath = `/uploads/products/${req.file.filename}`;
-      res.status(201).json({
-        data: {
-          filename: req.file.filename,
-          path: relativePath,
-          size: req.file.size,
-          mimetype: req.file.mimetype
-        }
-      });
+      try {
+        // multer.memoryStorage + sharp -> .webp max 1000px quality 80 -> uploads/products/
+        const saved = await saveImageAsWebp(req.file);
+        // Kembalikan path relatif yang bisa langsung dipakai sebagai src gambar
+        res.status(201).json({
+          data: {
+            filename: saved.filename,
+            path: saved.urlPath,
+            size: saved.size,
+            mimetype: saved.mimetype
+          }
+        });
+      } catch (sharpError) {
+        next(sharpError);
+      }
     });
   });
 
@@ -570,7 +656,14 @@ function createApp({pool, sessionStore, env = process.env}) {
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
     console.error("Permintaan gagal:", error);
-    res.status(500).json({message: "Terjadi kesalahan server."});
+    // Kembalikan pesan error asli yang mudah dipahami, bukan sekadar 500 tanpa keterangan.
+    const status = Number(error.status || error.statusCode) || 500;
+    const message = (error && error.message) ? error.message : "Terjadi kesalahan server.";
+    res.status(status).json({
+      message,
+      error: message,
+      ...(error && error.code ? {code: error.code} : {})
+    });
   });
   return app;
 }

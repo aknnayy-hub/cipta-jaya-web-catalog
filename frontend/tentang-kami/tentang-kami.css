@@ -11,6 +11,7 @@
   --muted: #647087;
   --line: #e2e8f4;
   --green: #078844;
+  --ink: #0f172a;
   --blue-pale: #eff3ff;
   --gold: #d49b27;
   --surface: #fff;
@@ -66,15 +67,70 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .about-main { padding: 32px 0 64px; display: grid; gap: 48px; }
 
 .about-hero {
-  display: grid; grid-template-columns: 1.4fr 1fr; gap: 28px; align-items: center;
-  padding: 36px; border-radius: 18px;
-  background: linear-gradient(135deg, #17243b 0%, #243757 100%);
-  color: #fff; border-bottom: 4px solid var(--gold);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 28px 32px;
+  border-radius: 16px;
+  border-bottom: 4px solid var(--gold);
+  background: #13233b;
+  color: #fff;
+}
+.about-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, #13233b 0%, #13233b 42%, rgba(19, 35, 59, 0.7) 68%, rgba(19, 35, 59, 0.2) 100%);
+  pointer-events: none;
 }
 .eyebrow { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #f4c152; }
 .about-hero h1 { margin: 0 0 12px; font-size: 32px; line-height: 1.2; }
 .about-hero p { margin: 0 0 20px; font-size: 14px; line-height: 1.65; color: #d3dcf0; }
-.hero-cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.hero-cta { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 12px; }
+
+.about-hero-copy {
+  position: relative;
+  z-index: 2;
+  max-width: 600px;
+  text-align: left;
+}
+
+.about-hero-media {
+  position: absolute;
+  inset: 0 0 0 auto;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 0;
+  width: clamp(45%, 58%, 68%);
+  max-width: min(620px, 60%);
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #13233b;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.35) 30%, black 70%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.35) 30%, black 70%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+.about-hero-media img {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
 
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -85,24 +141,12 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .button-wa { background: var(--green); color: #fff; }
 .button-wa:hover { background: #066d36; }
 
-.about-hero-card { display: grid; gap: 12px; }
-.stat-item {
-  padding: 16px 20px; border-radius: 12px;
-  background: rgb(255 255 255 / 9%); border: 1px solid rgb(255 255 255 / 16%);
-}
-.stat-item strong { display: block; font-size: 20px; color: #f4c152; }
-.stat-item span { font-size: 13px; color: #dbe3f5; }
-
 .section-head .eyebrow { color: var(--red-dark); }
 .section-head h2 { margin: 0 0 20px; font-size: 24px; }
 
 .pillars-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .pillar-card {
   padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
-}
-.pillar-icon {
-  display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 14px;
-  border-radius: 10px; background: var(--blue-pale); color: var(--red-dark); font-weight: 700; font-size: 18px;
 }
 .pillar-card h3 { margin: 0 0 8px; font-size: 16px; }
 .pillar-card p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
@@ -111,6 +155,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
   display: grid; grid-template-columns: 1fr 1.2fr; gap: 28px; align-items: stretch;
   padding: 28px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface);
 }
+.location-info { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
 .location-info .eyebrow { color: var(--red-dark); }
 .location-info h2 { margin: 0 0 18px; font-size: 24px; }
 .info-list { display: grid; gap: 14px; margin: 0 0 22px; }
@@ -118,7 +163,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .info-list dd { margin: 0; font-size: 14px; line-height: 1.5; color: var(--navy); font-weight: 500; }
 .info-list a { color: var(--green); font-weight: 700; }
 
-.location-map { min-height: 320px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--blue-pale); }
+.location-map { min-height: 320px; height: 100%; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--blue-pale); }
 .location-map iframe { width: 100%; height: 100%; border: 0; display: block; }
 
 .testi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
@@ -146,7 +191,81 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
   }
   .primary-nav.open { display: flex; }
 }
+@media (max-width: 768px) {
+  .about-hero-media {
+    width: 100%;
+    max-width: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .about-hero::after {
+    background: rgba(19, 35, 59, 0.82);
+  }
+}
+
 @media (max-width: 520px) {
   .page-width, .header-inner { width: min(100% - 28px, 1232px); }
   .pillars-grid { grid-template-columns: 1fr; }
+}
+
+/* CTA teks putih bersih di banner (tanpa kotak/border) */
+.hero-link {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 4px 0; border: 0; background: transparent;
+  color: #fff; font-size: 14px; font-weight: 600; text-decoration: none;
+}
+.hero-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+
+/* Panel menyatu tunggal: Jam Operasional + Kontak (sama lebar/radius dengan kartu Kunjungi Toko Kami) */
+.contact-section {
+  width: 100%; padding: 28px;
+  border: 1px solid var(--line); border-radius: 18px; background: #fff;
+}
+.contact-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+.contact-item { min-width: 0; padding: 18px 20px; }
+.contact-item + .contact-item { border-left: 1px solid var(--line); }
+
+/* label huruf kapital kecil abu-abu, seragam dengan label ALAMAT TOKO */
+.contact-label {
+  margin: 0 0 6px; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .5px; color: var(--ink);
+}
+.contact-value { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink); font-weight: 500; }
+.contact-link { color: var(--ink); font-weight: 700; }
+.contact-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.contact-link-wa { color: var(--ink); }
+.contact-link-wa:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* responsif HP/tablet: 1 kolom + pemisah horizontal */
+@media (max-width: 960px) {
+  .contact-grid { grid-template-columns: 1fr; }
+  .contact-item + .contact-item { border-left: 0; border-top: 1px solid var(--line); }
+}
+
+/* Panel wilayah terstruktur simetris 3×2 (6 item penuh), kotak lembut */
+.address-panel {
+  padding: 14px 16px; margin: 0 0 14px;
+  background: #f8fafc; border: 1px solid var(--line); border-radius: 10px;
+}
+.address-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+.address-item { min-width: 0; }
+.address-label {
+  display: block; margin-bottom: 3px;
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--muted);
+}
+.address-value { display: block; font-size: 14px; font-weight: 800; color: var(--navy); }
+
+/* Info singkat akses & pengiriman */
+.access-note { margin: 0 0 14px; }
+.access-label {
+  margin: 0 0 4px; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .5px; color: var(--muted);
+}
+.access-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--navy); }
+
+/* Kolom kiri mengisi tinggi & tombol merah sejajar bawah peta */
+.location-info .button-primary { margin-top: auto; align-self: stretch; }
+
+@media (max-width: 520px) {
+  .address-grid { gap: 8px; }
 }

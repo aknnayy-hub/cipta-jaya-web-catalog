@@ -15,7 +15,7 @@
     <div class="header-inner">
       <a class="brand" href="../halaman.awal/index.html" aria-label="Cipta Jaya, beranda">
         <img src="../login/login&logo.assets/logo_cipta_jaya.png" alt="Logo Cipta Jaya">
-        <span class="brand-copy"><b>CIPTA JAYA</b><small>Mitra Resmi Semen Merah Putih</small></span>
+        <span class="brand-copy"><b>CIPTA JAYA</b></span>
       </a>
 
       <button class="menu-button" id="menuButton" type="button" aria-label="Buka menu" aria-expanded="false" aria-controls="primaryNav">
@@ -51,14 +51,13 @@
         <h1>Mengenal Toko Bangunan Cipta Jaya</h1>
         <p>Cipta Jaya adalah distributor dan toko bahan bangunan terpercaya di Menganti, Kabupaten Gresik. Kami menyediakan material konstruksi berstandar SNI untuk kebutuhan pembangunan rumah tinggal, gedung, maupun proyek infrastruktur dengan ketersediaan stok konsisten dan harga kompetitif.</p>
         <div class="hero-cta">
-          <a class="button button-primary" href="../katalog/katalog.html">Jelajahi Katalog Produk</a>
-          <a class="button button-wa" href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer">Konsultasi via WhatsApp</a>
+          <a class="hero-link" href="../katalog/katalog.html">Jelajahi Katalog Produk &rarr;</a>
         </div>
       </div>
-      <div class="about-hero-card">
-        <div class="stat-item"><strong>100% SNI</strong><span>Kualitas Material Terjamin</span></div>
-        <div class="stat-item"><strong>Mitra Resmi</strong><span>Distributor Semen Merah Putih</span></div>
-        <div class="stat-item"><strong>Respon Cepat</strong><span>Konsultasi &amp; Order via WhatsApp</span></div>
+
+      <div class="about-hero-media" aria-hidden="true">
+        <img src="../halaman.awal/assets/hero-semen.jpg" alt="Toko Bangunan Cipta Jaya" loading="lazy" decoding="async"
+          style="width: 100%; height: 100%; object-fit: cover;">
       </div>
     </section>
 
@@ -69,22 +68,18 @@
       </div>
       <div class="pillars-grid">
         <article class="pillar-card">
-          <span class="pillar-icon" aria-hidden="true">✓</span>
           <h3>Produk Berkualitas</h3>
           <p>Material bangunan berstandar SNI langsung dari pabrikan dan distributor resmi terpercaya.</p>
         </article>
         <article class="pillar-card">
-          <span class="pillar-icon" aria-hidden="true">Rp</span>
           <h3>Harga Kompetitif</h3>
           <p>Harga transparan baik untuk pembelian eceran rumah tangga maupun volume partai besar proyek.</p>
         </article>
         <article class="pillar-card">
-          <span class="pillar-icon" aria-hidden="true">☎</span>
           <h3>Pelayanan Terpercaya</h3>
           <p>Konsultasi kebutuhan material dan pengecekan stok langsung bersama staf toko yang berpengalaman.</p>
         </article>
         <article class="pillar-card">
-          <span class="pillar-icon" aria-hidden="true">🚚</span>
           <h3>Pengiriman Tepat Waktu</h3>
           <p>Dukungan armada pengiriman siap antar ke lokasi proyek di wilayah Menganti, Gresik, dan sekitarnya.</p>
         </article>
@@ -93,38 +88,83 @@
 
     <section class="location-section" id="lokasi" aria-labelledby="locationTitle">
       <div class="location-info">
-        <p class="eyebrow">LOKASI &amp; JAM OPERASIONAL</p>
         <h2 id="locationTitle">Kunjungi Toko Kami</h2>
         <dl class="info-list">
           <div>
             <dt>Alamat Toko</dt>
-            <dd>Setro, Kec. Menganti, Kabupaten Gresik, Jawa Timur 61174</dd>
-          </div>
-          <div>
-            <dt>Jam Operasional</dt>
-            <dd>Senin – Sabtu: 07.30 – 17.00 WIB<br>Minggu &amp; Hari Libur: Tutup</dd>
-          </div>
-          <div>
-            <dt>WhatsApp / Telepon</dt>
-            <dd><a href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer">+62 895-3661-25869</a></dd>
-          </div>
-          <div>
-            <dt>Pemilik / Mitra</dt>
-            <dd>Bpk. Prapto Hadi Sucipto (Owner Cipta Jaya)</dd>
+            <dd>Setro, Desa Laban RT 13 / RW 01, Kec. Menganti, Kabupaten Gresik, Jawa Timur 61174</dd>
           </div>
         </dl>
-        <a class="button button-primary" href="https://maps.google.com/?q=Setro,+Kec.+Menganti,+Kabupaten+Gresik,+Jawa+Timur+61174" target="_blank" rel="noopener noreferrer">
+        <div class="address-panel" aria-label="Rincian alamat toko">
+          <div class="address-grid">
+            <div class="address-item">
+              <span class="address-label">Kabupaten</span>
+              <strong class="address-value">Gresik</strong>
+            </div>
+            <div class="address-item">
+              <span class="address-label">Kecamatan</span>
+              <strong class="address-value">Menganti</strong>
+            </div>
+            <div class="address-item">
+              <span class="address-label">Desa</span>
+              <strong class="address-value">Laban</strong>
+            </div>
+            <div class="address-item">
+              <span class="address-label">RT / RW</span>
+              <strong class="address-value">13 / 01</strong>
+            </div>
+            <div class="address-item">
+              <span class="address-label">Kode Pos</span>
+              <strong class="address-value">61174</strong>
+            </div>
+            <div class="address-item">
+              <span class="address-label">Provinsi</span>
+              <strong class="address-value">Jawa Timur</strong>
+            </div>
+          </div>
+        </div>
+        <div class="access-note">
+          <p class="access-label">Akses &amp; Pengiriman</p>
+          <p class="access-text">Akses jalan mendukung armada pick-up &amp; truk material untuk pengambilan langsung maupun pengiriman proyek.</p>
+        </div>
+        <a class="button button-primary" href="https://maps.google.com/?q=Laban,+Menganti,+Gresik" target="_blank" rel="noopener noreferrer">
           Buka Rute di Google Maps &rarr;
         </a>
       </div>
 
       <div class="location-map">
         <iframe
-          title="Peta Lokasi Toko Bangunan Cipta Jaya, Setro, Menganti, Gresik"
-          src="https://www.google.com/maps?q=Setro,+Menganti,+Gresik,+Jawa+Timur+61174&output=embed"
+          title="Peta Lokasi Toko Bangunan Cipta Jaya, Laban, Menganti, Gresik"
+          src="https://maps.google.com/maps?q=Laban,+Menganti,+Kabupaten+Gresik,+Jawa+Timur+61174&t=&z=15&ie=UTF8&iwloc=&output=embed"
+          width="100%"
+          height="100%"
+          style="border:0;"
+          allowfullscreen=""
           loading="lazy"
           referrerpolicy="no-referrer-when-downgrade">
         </iframe>
+      </div>
+    </section>
+
+    <section class="contact-section" aria-label="Jam operasional dan kontak toko">
+      <div class="contact-grid">
+        <div class="contact-item">
+          <p class="contact-label">Jam Operasional</p>
+          <p class="contact-value">Senin – Sabtu: 07.30 – 17.00 WIB<br>Minggu &amp; Hari Libur: Tutup</p>
+        </div>
+        <div class="contact-item">
+          <p class="contact-label">WhatsApp / Telepon</p>
+          <p class="contact-value"><a class="contact-link contact-link-wa" href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer">+62 895-3661-25869</a></p>
+        </div>
+        <div class="contact-item">
+          <p class="contact-label">Instagram</p>
+          <!-- Placeholder akun Instagram; ubah URL &amp; username di bawah jika akun resmi berbeda. -->
+          <p class="contact-value"><a class="contact-link" href="https://instagram.com/ciptajaya.gresik" target="_blank" rel="noopener noreferrer">@ciptajaya.gresik</a></p>
+        </div>
+        <div class="contact-item">
+          <p class="contact-label">Email</p>
+          <p class="contact-value"><a class="contact-link" href="mailto:ciptajaya.menganti@gmail.com">ciptajaya.menganti@gmail.com</a></p>
+        </div>
       </div>
     </section>
 

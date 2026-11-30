@@ -15,7 +15,7 @@
     <div class="header-inner">
       <a class="brand" href="../halaman.awal/index.html" aria-label="Cipta Jaya, beranda">
         <img src="../login/login&logo.assets/logo_cipta_jaya.png" alt="Logo Cipta Jaya">
-        <span class="brand-copy"><b>CIPTA JAYA</b><small>Mitra Resmi Semen Merah Putih</small></span>
+        <span class="brand-copy"><b>CIPTA JAYA</b></span>
       </a>
 
       <label class="header-search">
@@ -58,48 +58,50 @@
     </nav>
 
     <section class="catalog-hero">
-      <div>
+      <div class="catalog-hero-copy">
         <p class="eyebrow">KATALOG MATERIAL KONSTRUKSI</p>
         <h1>Daftar Lengkap Produk Cipta Jaya</h1>
         <p class="subtitle">Pilih material bangunan sesuai kebutuhan proyek Anda. Status stok diperbarui berkala untuk kemudahan pemesanan via WhatsApp.</p>
       </div>
-      <div class="catalog-summary-pill">
-        <span>Total Ditampilkan:</span>
-        <strong id="resultCount">0 Produk</strong>
+
+      <div class="catalog-hero-media" aria-hidden="true">
+        <img src="../halaman.awal/assets/hero-semen.jpg" alt="Toko Bangunan Cipta Jaya" loading="lazy" decoding="async"
+          style="width: 100%; height: 100%; object-fit: cover;">
       </div>
     </section>
 
     <section class="filter-bar" aria-label="Filter katalog">
-      <div class="category-chips" id="categoryChips" role="tablist" aria-label="Filter kategori">
-        <button class="chip active" type="button" data-category="all">Semua Kategori</button>
-        <button class="chip" type="button" data-category="Semen & Pasir">Semen &amp; Pasir</button>
-        <button class="chip" type="button" data-category="Besi & Baja">Besi &amp; Baja</button>
-        <button class="chip" type="button" data-category="Bata & Mortar">Bata &amp; Mortar</button>
-        <button class="chip" type="button" data-category="Cat Tembok">Cat Tembok</button>
-        <button class="chip" type="button" data-category="Pipa & Sanitari">Pipa &amp; Sanitari</button>
-        <button class="chip" type="button" data-category="Atap & Seng">Atap &amp; Seng</button>
-      </div>
+      <label class="control-group">
+        <span>Kategori</span>
+        <select id="categoryFilter" aria-label="Filter kategori">
+          <option value="all">Semua Kategori</option>
+          <option value="Semen &amp; Pasir">Semen &amp; Pasir</option>
+          <option value="Besi &amp; Baja">Besi &amp; Baja</option>
+          <option value="Bata &amp; Mortar">Bata &amp; Mortar</option>
+          <option value="Cat Tembok">Cat Tembok</option>
+          <option value="Pipa &amp; Sanitari">Pipa &amp; Sanitari</option>
+          <option value="Atap &amp; Seng">Atap &amp; Seng</option>
+        </select>
+      </label>
 
-      <div class="filter-controls">
-        <label class="control-group">
-          <span>Status Stok</span>
-          <select id="stockFilter" aria-label="Filter status stok">
-            <option value="all">Semua Status</option>
-            <option value="ready">Ready (Tersedia)</option>
-            <option value="out">Tidak Ada (Stok Habis)</option>
-          </select>
-        </label>
+      <label class="control-group">
+        <span>Status Stok</span>
+        <select id="stockFilter" aria-label="Filter status stok">
+          <option value="all">Semua Status</option>
+          <option value="ready">Ready (Tersedia)</option>
+          <option value="out">Tidak Ada (Stok Habis)</option>
+        </select>
+      </label>
 
-        <label class="control-group">
-          <span>Urutkan</span>
-          <select id="sortFilter" aria-label="Urutkan produk">
-            <option value="featured">Unggulan Terlebih Dahulu</option>
-            <option value="price-asc">Harga Terendah</option>
-            <option value="price-desc">Harga Tertinggi</option>
-            <option value="name-asc">Nama A - Z</option>
-          </select>
-        </label>
-      </div>
+      <label class="control-group">
+        <span>Urutkan</span>
+        <select id="sortFilter" aria-label="Urutkan produk">
+          <option value="featured">Unggulan Terlebih Dahulu</option>
+          <option value="price-asc">Harga Terendah</option>
+          <option value="price-desc">Harga Tertinggi</option>
+          <option value="name-asc">Nama A - Z</option>
+        </select>
+      </label>
     </section>
 
     <section aria-live="polite">
@@ -121,7 +123,6 @@
           <span class="brand-copy"><b>TB. CIPTA JAYA</b></span>
         </a>
         <p>Distributor resmi material bangunan bermutu tinggi. Mitra Resmi Semen Merah Putih untuk kebutuhan rumah, gedung, dan proyek infrastruktur.</p>
-        <span class="verified-badge"><span aria-hidden="true">✓</span> Mitra Resmi Terverifikasi</span>
       </div>
 
       <div class="footer-column">
@@ -136,8 +137,8 @@
 
       <div class="footer-column">
         <h2>Lokasi &amp; Jam Kerja</h2>
-        <address>Setro, Kec. Menganti, Kabupaten Gresik, Jawa Timur 61174.</address>
-        <p class="footer-hours">Senin - Sabtu: 07.30 - 17.00 WIB</p>
+        <address>Setro, Desa Laban RT 13 / RW 01, Kec. Menganti, Kabupaten Gresik, Jawa Timur 61174</address>
+        <p class="footer-hours">Senin – Sabtu: 07.30 – 17.00 WIB<br>Minggu &amp; Hari Libur: Tutup</p>
         <a class="footer-wa" href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer">WhatsApp: +62 895-3661-25869</a>
       </div>
     </div>
@@ -147,5 +148,40 @@
   </footer>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog class="quick-view-dialog" id="quickViewDialog" aria-labelledby="qvTitle">
+    <button type="button" class="qv-close" id="qvClose" aria-label="Tutup">×</button>
+    <div class="qv-grid">
+      <div class="qv-media"><img id="qvImage" alt=""></div>
+      <div class="qv-info">
+        <p class="qv-category" id="qvCategory"></p>
+        <h2 id="qvTitle"></h2>
+        <div class="qv-meta">
+          <span class="qv-sku">SKU: <b id="qvSku"></b></span>
+          <span class="qv-stock" id="qvStock"></span>
+        </div>
+        <p class="qv-desc" id="qvDescription"></p>
+        <div class="qv-price">
+          <span class="qv-unit-price" id="qvUnitPrice"></span><small id="qvUnit"></small>
+        </div>
+        <p class="qv-wholesale" id="qvWholesale" hidden></p>
+
+        <div class="qv-add-row">
+          <div class="qty-controls" aria-label="Jumlah">
+            <button type="button" id="qvDec" aria-label="Kurangi">−</button>
+            <input type="number" id="qvQty" min="1" step="1" value="1" inputmode="numeric" aria-label="Jumlah">
+            <button type="button" id="qvInc" aria-label="Tambah">+</button>
+          </div>
+          <button type="button" class="button button-primary" id="qvAdd">+ Tambah ke Keranjang</button>
+        </div>
+
+        <div class="qv-subtotal">
+          <span>Estimasi subtotal</span>
+          <strong id="qvSubtotal"></strong>
+          <span class="qv-wholesale-active" id="qvWholesaleActive" hidden>Harga Grosir Aktif</span>
+        </div>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>

@@ -34,8 +34,11 @@ async function api(path = "", options = {}) {
   const response = await fetch(`${ENDPOINT}${path}`, {credentials:"include", ...options, headers:{"Content-Type":"application/json", ...(options.headers || {})}});
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    const error = new Error(payload.message || `API ${response.status}`);
+    // Baca pesan error spesifik dari backend (`message` atau `error`).
+    const message = payload.message || payload.error || `API ${response.status}`;
+    const error = new Error(message);
     error.status = response.status;
+    error.payload = payload;
     throw error;
   }
   if (response.status === 204) return null;
@@ -87,6 +90,16 @@ function render() {
   renderPagination();
 }
 function toast(message) { const node = document.querySelector("#toast"); node.textContent = message; node.classList.add("show"); setTimeout(() => node.classList.remove("show"), 2600); }
+
+// Pesan error spesifik di dalam modal form.
+const PHOTO_ERROR_MESSAGE = "Gagal: Ukuran foto maksimal 5 MB dan format harus JPG/PNG/WEBP.";
+function showFormError(message) {
+  const box = document.querySelector("#formError");
+  if (!box) return;
+  box.textContent = message || "";
+  box.hidden = !message;
+}
+function clearFormError() { showFormError(""); }
 async function persistProduct(id, changes) {
   const product = products.find(p => String(p.id) === String(id));
   if (!product) return;
@@ -98,7 +111,7 @@ async function persistProduct(id, changes) {
     }
     catch (error) {
       if (error.status === 401 || error.status === 403) window.location.replace("../login/login.html");
-      else toast("Perubahan gagal disimpan ke server.");
+      else toast(error.message || "Perubahan gagal disimpan ke server.");
       return;
     }
   }
@@ -115,6 +128,7 @@ rows.addEventListener("click", event => {
 });
 function openDialog(product) {
   form.reset(); form.elements.id.value = product?.id || "";
+  clearFormError();
   document.querySelector("#dialogTitle").textContent = product ? "Ubah Produk" : "Tambah Produk Baru";
   const preview = document.querySelector("#photoPreview");
   preview.innerHTML = "";
@@ -144,12 +158,16 @@ if (photoFileInput) {
     const file = photoFileInput.files[0];
     if (!file) return;
 
-    // Validasi ukuran (5 MB)
-    if (file.size > 5 * 1024 * 1024) {
-      toast("Ukuran file terlalu besar. Maksimum 5 MB.");
+    // Validasi ukuran (maks 5 MB) & format (JPG/PNG/WEBP).
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    const allowedExt = /\.(jpe?g|png|webp)$/i;
+    if (file.size > 5 * 1024 * 1024 || !allowedTypes.includes(file.type) || !allowedExt.test(file.name)) {
+      showFormError(PHOTO_ERROR_MESSAGE);
+      toast(PHOTO_ERROR_MESSAGE);
       photoFileInput.value = "";
       return;
     }
+    clearFormError();
 
     // Preview lokal
     const preview = document.querySelector("#photoPreview");
@@ -172,13 +190,16 @@ if (photoFileInput) {
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
-          throw new Error(payload.message || "Upload gagal");
+          throw new Error(payload.message || payload.error || "Upload gagal");
         }
         const result = await response.json();
         form.elements.image.value = result.data.path;
+        clearFormError();
         toast("Foto berhasil diunggah.");
       } catch (error) {
-        toast("Upload foto gagal: " + error.message);
+        // Tampilkan pesan spesifik dari server di modal + notifikasi; modal tetap terbuka.
+        showFormError(error.message);
+        toast(error.message);
         form.elements.image.value = "";
       }
     } else {
@@ -189,7 +210,7 @@ if (photoFileInput) {
 }
 
 form.addEventListener("submit", async event => {
-  event.preventDefault(); const data = new FormData(form); const id = data.get("id");
+  event.preventDefault(); clearFormError(); const data = new FormData(form); const id = data.get("id");
   const product = {
     name:data.get("name").trim(),
     sku:data.get("sku").trim(),
@@ -211,13 +232,18 @@ form.addEventListener("submit", async event => {
       if (id) products = products.map(p => String(p.id) === id ? {...p,...saved} : p); else products.unshift(saved);
     } else if (id) products = products.map(p => String(p.id) === id ? {...p,...product} : p);
     else products.unshift({...product,id:`local-${Date.now()}`});
+    clearFormError();
     dialog.close();
     if (API_ENABLED) await loadProducts();
     else render();
     toast("Produk berhasil disimpan.");
   } catch (error) {
-    if (error.status === 401 || error.status === 403) window.location.replace("../login/login.html");
-    else toast("Produk gagal disimpan. Periksa koneksi API.");
+    if (error.status === 401 || error.status === 403) { window.location.replace("../login/login.html"); return; }
+    // Baca pesan error spesifik dari respons JSON backend (`message`/`error`).
+    const message = error.message || "Produk gagal disimpan. Periksa data yang dimasukkan.";
+    // Tampilkan di dalam modal + area notifikasi; modal TIDAK ditutup agar admin bisa memperbaiki.
+    showFormError(message);
+    toast(message);
   }
 });
 document.querySelectorAll(".filter-tab").forEach(button => button.addEventListener("click", () => {
