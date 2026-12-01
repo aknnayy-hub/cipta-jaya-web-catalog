@@ -71,6 +71,8 @@ const productGrid = document.querySelector("#productGrid");
 const searchInputs = [document.querySelector("#catalogSearch"), document.querySelector("#mobileSearch")];
 const detailDialog = document.querySelector("#detailDialog");
 const cartDialog = document.querySelector("#cartDialog");
+const searchDropdown = document.querySelector("#searchDropdown");
+const catalogSearchInput = document.querySelector("#catalogSearch");
 
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -132,6 +134,39 @@ function visibleProducts() {
     .sort((a, b) => Number(isOutOfStock(a)) - Number(isOutOfStock(b)));
 }
 
+// Dropdown search di navbar: hasil live, maksimal 4 produk (nama + harga).
+function renderSearchDropdown() {
+  if (!searchDropdown || !catalogSearchInput) return;
+  const query = catalogSearchInput.value.trim().toLocaleLowerCase("id");
+  if (!query) {
+    searchDropdown.hidden = true;
+    searchDropdown.innerHTML = "";
+    return;
+  }
+  const results = products
+    .filter(product => {
+      const searchable = `${product.name || ""} ${product.category || ""} ${product.sku || ""}`.toLocaleLowerCase("id");
+      return searchable.includes(query);
+    })
+    .slice(0, 4);
+  if (!results.length) {
+    searchDropdown.hidden = false;
+    searchDropdown.innerHTML = `<div class="search-dropdown-empty">Tidak ada produk ditemukan.</div>`;
+    return;
+  }
+  searchDropdown.hidden = false;
+  searchDropdown.innerHTML = results.map(product => {
+    const name = escapeHtml(product.name || "Produk Cipta Jaya");
+    const price = escapeHtml(formatPrice(product.price));
+    // Klik item -> halaman katalog produk.
+    const href = `/katalog/katalog.html?search=${encodeURIComponent(product.name || "")}`;
+    return `<a class="search-dropdown-item" role="option" href="${href}">
+      <span class="search-dropdown-name">${name}</span>
+      <span class="search-dropdown-price">${price}</span>
+    </a>`;
+  }).join("");
+}
+
 function renderProducts() {
   const list = visibleProducts();
   document.querySelector("#loadingProducts").hidden = !loading;
@@ -141,7 +176,8 @@ function renderProducts() {
     : "";
   document.querySelector("#noResults").hidden = loadFailed || loading || list.length > 0;
   productGrid.hidden = loadFailed;
-  productGrid.innerHTML = list.map((product, index) => {
+  // Etalase maksimal 4 produk unggulan.
+  productGrid.innerHTML = list.slice(0, 4).map((product, index) => {
     const image = productImage(product.image);
     const title = escapeHtml(product.name || "Produk Cipta Jaya");
     const id = escapeHtml(product.id);
@@ -265,6 +301,7 @@ function openProductDetails(product) {
 async function loadProducts() {
   if (!API_ENABLED) {
     renderProducts();
+    renderSearchDropdown();
     return;
   }
   const currentRequest = ++requestNumber;
@@ -295,6 +332,7 @@ async function loadProducts() {
   }
   loading = false;
   renderProducts();
+  renderSearchDropdown();
   renderCart();
 }
 
@@ -322,6 +360,8 @@ for (const input of searchInputs) {
     for (const otherInput of searchInputs) {
       if (otherInput !== input) otherInput.value = input.value;
     }
+    // Dropdown search live (max 4 hasil) di bawah kolom search.
+    if (input === catalogSearchInput) renderSearchDropdown();
     if (!API_ENABLED) {
       renderProducts();
       return;
@@ -375,7 +415,7 @@ function whatsappUrl(message) {
   return number ? `https://wa.me/${number}?text=${encodeURIComponent(message)}` : "";
 }
 
-for (const link of [document.querySelector("#headerWhatsapp"), document.querySelector("#footerWhatsapp")]) {
+for (const link of [document.querySelector("#headerWhatsapp"), document.querySelector("#footerWhatsapp")].filter(Boolean)) {
   const url = whatsappUrl("Halo Cipta Jaya, saya ingin bertanya mengenai produk bahan bangunan.");
   if (url) link.href = url;
 }

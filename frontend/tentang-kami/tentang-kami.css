@@ -35,7 +35,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .brand img { width: 42px; height: 42px; object-fit: contain; border-radius: 8px; }
 .brand-copy { display: grid; gap: 1px; }
-.brand-copy b { color: var(--red-dark); font-size: 15px; }
+.brand-copy b { color: var(--red-dark); font-family: "DM Sans", "Segoe UI", Arial, sans-serif; font-size: 15px; font-weight: 700; }
 .brand-copy small { color: var(--muted); font-size: 11px; }
 
 .primary-nav { display: flex; align-items: center; gap: 6px; margin-left: auto; }
@@ -58,9 +58,10 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 }
 .whatsapp-button {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 40px; padding: 0 14px; border-radius: 10px;
-  background: var(--green); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap;
+  height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px;
+  background: #fff; color: var(--navy); font-size: 13px; font-weight: 600; white-space: nowrap;
 }
+.whatsapp-button:hover { background: var(--blue-pale); border-color: #cbd5e1; color: var(--navy); }
 .menu-button { display: none; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-left: auto; }
 .menu-button span { width: 18px; height: 2px; background: var(--navy); border-radius: 2px; }
 
@@ -269,3 +270,5 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 @media (max-width: 520px) {
   .address-grid { gap: 8px; }
 }
+
+

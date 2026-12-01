@@ -27,7 +27,8 @@
           <path d="m16 16 5 5"></path>
         </svg>
         <input id="catalogSearch" type="search" placeholder="Cari semen, bata, cat tembok, pipa..."
-          aria-label="Cari produk">
+          aria-label="Cari produk" autocomplete="off">
+        <div class="search-dropdown" id="searchDropdown" role="listbox" hidden></div>
       </label>
 
       <button class="menu-button" id="menuButton" type="button" aria-label="Buka menu" aria-expanded="false"
@@ -57,13 +58,10 @@
         <a class="whatsapp-button" id="headerWhatsapp" href="#kontak">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M20.5 11.7a8.6 8.6 0 0 1-12.7 7.6L3 20.5l1.3-4.6a8.6 8.6 0 1 1 16.2-4.2Z"></path>
-            <path
-              d="M8.2 8.1c.3-.6.7-.6 1-.6h.5c.2 0 .4.1.5.4l.8 1.8c.1.2.1.4 0 .6l-.6.8c-.2.2-.2.4 0 .7.5.9 1.3 1.7 2.2 2.2.3.2.5.2.7 0l.8-.9c.2-.2.4-.2.6-.1l1.8.9c.3.1.4.3.4.5 0 .8-.4 1.5-1 1.8-.7.4-1.5.6-2.4.3-1.1-.3-2.5-.9-3.9-2.2s-2.4-2.9-2.7-4c-.3-1 0-1.8.4-2.2Z">
-            </path>
+            <path d="M8.2 8.1c.3-.6.7-.6 1-.6h.5c.2 0 .4.1.5.4l.8 1.8c.1.2.1.4 0 .6l-.6.8c-.2.2-.2.4 0 .7.5.9 1.3 1.7 2.2 2.2.3.2.5.2.7 0l.8-.9c.2-.2.4-.2.6-.1l1.8.9c.3.1.4.3.4.5 0 .8-.4 1.5-1 1.8-.7.4-1.5.6-2.4.3-1.1-.3-2.5-.9-3.9-2.2s-2.4-2.9-2.7-4c-.3-1 0-1.8.4-2.2Z"></path>
           </svg>
           <span>WA Toko</span>
         </a>
-        <span class="profile-avatar" aria-label="Toko Cipta Jaya">CJ</span>
       </div>
     </div>
   </header>
@@ -79,6 +77,7 @@
   <main>
     <section class="hero" id="beranda" aria-labelledby="heroTitle">
       <div class="hero-inner page-width">
+        <!-- Kolom kiri: konten teks & CTA (rata kiri) -->
         <div class="hero-copy">
           <h1 id="heroTitle">CIPTA JAYA</h1>
           <p class="hero-subtitle">Toko Bahan Bangunan &amp; Distributor Material Konstruksi Terpercaya</p>
@@ -86,8 +85,22 @@
             maupun renovasi proyek Anda dengan harga transparan.</p>
 
           <div class="hero-actions">
-            <a class="hero-link hero-link-primary" href="#katalog">Jelajahi Katalog Lengkap →</a>
-            <a class="hero-link hero-link-secondary" href="https://api.whatsapp.com/send?phone=620895366125869">Hubungi WhatsApp Admin</a>
+            <a class="hero-link hero-link-primary hero-link-text" href="#katalog">Jelajahi Katalog Lengkap →</a>
+          </div>
+
+          <!-- Bar info ringan (tanpa kotak border) -->
+          <div class="hero-trust" aria-label="Kepercayaan toko">
+            <div class="hero-trust-item"><strong>140+</strong><span>Item Ready</span></div>
+            <div class="hero-trust-item"><span>Kualitas Standar SNI</span></div>
+            <div class="hero-trust-item"><span>Kirim Langsung ke Proyek</span></div>
+          </div>
+        </div>
+
+        <!-- Kolom kanan: gambar utama langsung + satu caption pojok kiri bawah -->
+        <div class="hero-visual">
+          <div class="hero-visual-card">
+            <img src="assets/hero-semen.jpg" alt="Material bangunan Cipta Jaya" width="640" height="480" loading="eager">
+            <span class="hero-visual-caption">CIPTA JAYA QUALITY HUB</span>
           </div>
         </div>
       </div>
@@ -151,12 +164,11 @@
       <div class="page-width">
         <div class="section-heading product-heading">
           <div>
-            <p class="eyebrow featured-eyebrow"><span aria-hidden="true">♨</span> SOROTAN TOKO</p>
+            <p class="eyebrow featured-eyebrow"><span aria-hidden="true">♨
             <h2 id="productsTitle">Produk Unggulan Pilihan (Best Seller)</h2>
             <p class="section-description">Material konstruksi utama berstatus "Dipublikasikan" yang paling sering
               dipesan proyek.</p>
           </div>
-          <span class="instant-note">Pemesanan instan direct WhatsApp</span>
         </div>
 
         <div class="product-grid" id="productGrid" aria-live="polite"></div>

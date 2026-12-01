@@ -38,7 +38,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .brand img { width: 42px; height: 42px; object-fit: contain; border-radius: 8px; }
 .brand-copy { display: grid; gap: 1px; }
-.brand-copy b { color: var(--red-dark); font-size: 15px; letter-spacing: .3px; }
+.brand-copy b { color: var(--red-dark); font-family: "DM Sans", "Segoe UI", Arial, sans-serif; font-size: 15px; font-weight: 700; letter-spacing: .3px; }
 .brand-copy small { color: var(--muted); font-size: 11px; }
 
 .header-search {
@@ -69,10 +69,10 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 }
 .whatsapp-button {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 40px; padding: 0 14px; border-radius: 10px;
-  background: var(--green); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap;
+  height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px;
+  background: #fff; color: var(--navy); font-size: 13px; font-weight: 600; white-space: nowrap;
 }
-.whatsapp-button:hover { background: #066d36; }
+.whatsapp-button:hover { background: var(--blue-pale); border-color: #cbd5e1; color: var(--navy); }
 
 .menu-button { display: none; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-left: auto; }
 .menu-button span { width: 18px; height: 2px; background: var(--navy); border-radius: 2px; }
@@ -275,6 +275,8 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 @media (max-width: 520px) {
   .page-width, .header-inner { width: min(100% - 28px, 1232px); }
   .product-grid { grid-template-columns: 1fr; }
-  .whatsapp-button span { display: none; }
 }
 .quick-view-dialog{max-width:min(900px,calc(100% - 28px));border:0;border-radius:14px;padding:0;background:#fff;color:#102138;box-shadow:0 24px 70px rgb(15 28 51 / 30%)}.quick-view-dialog::backdrop{background:rgb(16 28 48 / 52%);backdrop-filter:blur(2px)}.qv-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:24px}.qv-media{display:flex;align-items:center;justify-content:center;background:#f3f5fb;border-radius:10px;overflow:hidden;min-height:240px}.qv-media img{width:100%;height:100%;object-fit:cover}.qv-close{position:absolute;top:10px;right:12px;width:34px;height:34px;border:0;border-radius:50%;background:#f1f3f8;font-size:22px;cursor:pointer}.qv-category{margin:0;color:#596681;font-size:12px;text-transform:uppercase;letter-spacing:.3px}.qv-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.qv-sku{font-size:12px;color:#596681}.qv-stock{font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px}.qv-stock.ready{background:#e8f7ee;color:#00833e}.qv-stock.out{background:#fdecec;color:#c90016}.qv-desc{color:#596681;font-size:13px;line-height:1.5}.qv-price{font-size:22px;font-weight:800;margin:10px 0 4px}.qv-price small{font-size:13px;font-weight:500;color:#596681}.qv-wholesale{color:#c90016;font-weight:700;font-size:13px;margin:4px 0 12px}.qv-add-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}.qty-controls{display:inline-flex;align-items:center;border:1px solid #dfe7ff;border-radius:8px;overflow:hidden}.qty-controls button{width:36px;height:40px;border:0;background:#eff3ff;font-size:18px;cursor:pointer}.qty-controls button:disabled{opacity:.5;cursor:not-allowed}.qty-controls input{width:64px;height:40px;border:0;border-left:1px solid #dfe7ff;border-right:1px solid #dfe7ff;text-align:center;font-size:14px;-moz-appearance:textfield}.qty-controls input::-webkit-outer-spin-button,.qty-controls input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}.qv-subtotal{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #eef2ff;color:#596681;font-size:13px}.qv-subtotal strong{font-size:18px;color:#c90016}.qv-wholesale-active{background:#c90016;color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px}.qv-wholesale-active[hidden]{display:none}.qv-wholesale[hidden]{display:none}@media (max-width:640px){.qv-grid{grid-template-columns:1fr}}
+
+
+

@@ -1,9 +1,11 @@
 /*
  * Integrasi API: set window.CIPTA_API_BASE sebelum file ini, contoh:
  * window.CIPTA_API_BASE = "https://api.tokoanda.id";
- * GET /api/admin/products?search=&status=&page=1
+ * GET /api/admin/products?search=&status=&page=1 (status: all|published|out|archived|draft|sampah)
  * POST /api/admin/products, PUT /api/admin/products/:id,
  * PATCH /api/admin/products/:id (featured, inStock, archived).
+ * Soft Delete: DELETE /api/products/:id, PATCH /api/products/:id/restore,
+ * DELETE /api/products/:id/permanent.
  * Backend wajib melindungi halaman dan endpoint ini; otorisasi tidak dapat
  * ditegakkan hanya dari frontend. Sertakan cookie sesi admin pada request.
  */
@@ -18,6 +20,9 @@ const sampleProducts = [
   {id:"p-5",name:"Cat Pelapis Waterproofing 4kg",sku:"CT-WPRF-04",category:"Cat Tembok",price:165000,featured:true,inStock:true,published:true,image:"dashboard.assets/product-cat-waterproof.png",unit:"Galon"}
 ];
 let products = API_ENABLED ? [] : [...sampleProducts];
+// Maksimal 4 produk unggulan (konsisten dengan backend & halaman awal).
+const MAX_FEATURED = 4;
+const FEATURED_LIMIT_MESSAGE = "Gagal: Maksimal 4 produk unggulan. Lepas tanda unggulan pada produk lain terlebih dahulu.";
 let currentFilter = "all";
 let usingFallback = !API_ENABLED;
 let loadError = false;
@@ -30,8 +35,8 @@ const dialog = document.querySelector("#productDialog");
 const form = document.querySelector("#productForm");
 const money = new Intl.NumberFormat("id-ID");
 
-async function api(path = "", options = {}) {
-  const response = await fetch(`${ENDPOINT}${path}`, {credentials:"include", ...options, headers:{"Content-Type":"application/json", ...(options.headers || {})}});
+async function request(url, options = {}) {
+  const response = await fetch(url, {credentials:"include", ...options, headers:{"Content-Type":"application/json", ...(options.headers || {})}});
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     // Baca pesan error spesifik dari backend (`message` atau `error`).
@@ -44,11 +49,15 @@ async function api(path = "", options = {}) {
   if (response.status === 204) return null;
   return response.json();
 }
+async function api(path = "", options = {}) { return request(`${ENDPOINT}${path}`, options); }
 function escapeHtml(value = "") { return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
 function filteredProducts() {
   const query = `${document.querySelector("#globalSearch").value} ${document.querySelector("#tableSearch").value}`.trim().toLocaleLowerCase("id");
   return products.filter(p => {
-    const matchFilter = currentFilter === "all" || (currentFilter === "published" && p.published && !p.archived) || (currentFilter === "out" && !p.inStock && !p.archived) || (currentFilter === "archived" && p.archived) || (currentFilter === "draft" && !p.published && !p.archived);
+    const isTrash = Boolean(p.deletedAt);
+    const matchFilter = currentFilter === "sampah"
+      ? isTrash
+      : !isTrash && (currentFilter === "all" || (currentFilter === "published" && p.published && !p.archived) || (currentFilter === "out" && !p.inStock && !p.archived) || (currentFilter === "archived" && p.archived) || (currentFilter === "draft" && !p.published && !p.archived));
     const matchQuery = !query || `${p.name} ${p.sku} ${p.category}`.toLocaleLowerCase("id").includes(query);
     return matchFilter && matchQuery;
   });
@@ -61,8 +70,11 @@ function render() {
     <td><span class="category">${escapeHtml(p.category)}</span></td><td><span class="price">Rp ${money.format(Number(p.price) || 0)}</span></td>
     <td><button class="featured-toggle ${p.featured ? "on" : ""}" data-action="featured" data-id="${escapeHtml(p.id)}" aria-label="${p.featured ? "Hapus dari" : "Jadikan"} produk unggulan" aria-pressed="${Boolean(p.featured)}">★</button></td>
     <td><button class="stock-toggle ${p.inStock ? "" : "off"}" data-action="stock" data-id="${escapeHtml(p.id)}" aria-label="Ubah status stok" aria-pressed="${Boolean(p.inStock)}"><span class="switch"></span>${p.inStock ? "Ready" : "Tidak Ada"}</button></td>
-    <td><span class="status-pill ${p.inStock ? "" : "out"}">${p.archived ? "Diarsipkan" : p.inStock ? (p.published ? "Dipublikasikan" : "Draf") : "Stok Habis"}</span></td>
-    <td><div class="row-actions"><button data-action="edit" data-id="${escapeHtml(p.id)}">Ubah</button><button class="archive" data-action="archive" data-id="${escapeHtml(p.id)}">${p.archived ? "Pulihkan" : "Arsip"}</button></div></td>
+    <td><span class="status-pill ${p.inStock ? "" : "out"}">${p.deletedAt ? "Dihapus" : p.archived ? "Diarsipkan" : p.inStock ? (p.published ? "Dipublikasikan" : "Draf") : "Stok Habis"}</span></td>
+    <td><div class="row-actions">${p.deletedAt || currentFilter === "sampah"
+      ? `<button class="restore" data-action="restore" data-id="${escapeHtml(p.id)}">Pulihkan</button><button class="danger" data-action="permanent" data-id="${escapeHtml(p.id)}">Hapus Permanen</button>`
+      : `<button data-action="edit" data-id="${escapeHtml(p.id)}">Ubah</button><button class="archive" data-action="archive" data-id="${escapeHtml(p.id)}">${p.archived ? "Pulihkan" : "Arsip"}</button><button class="danger" data-action="delete" data-id="${escapeHtml(p.id)}">Hapus</button>`
+    }</div></td>
   </tr>`).join("");
   emptyState.hidden = list.length > 0;
   emptyState.textContent = loadError ? "Data produk gagal dimuat. Periksa koneksi API dan coba lagi." : "Produk tidak ditemukan.";
@@ -75,6 +87,8 @@ function render() {
     document.querySelector("#readyCount").textContent = "43";
     document.querySelector("#outCount").textContent = "5";
     document.querySelector("#allTabCount").textContent = "(48)";
+    const sampahCount = document.querySelector("#sampahTabCount");
+    if (sampahCount) sampahCount.textContent = "(0)";
   } else {
     const summary = serverSummary || {};
     document.querySelector("#totalCount").textContent = summary.total || 0;
@@ -86,10 +100,22 @@ function render() {
     document.querySelector("#outTabCount").textContent = `(${summary.outOfStock || 0})`;
     document.querySelector("#archivedTabCount").textContent = `(${summary.archived || 0})`;
     document.querySelector("#draftTabCount").textContent = `(${summary.draft || 0})`;
+    document.querySelector("#sampahTabCount").textContent = `(${summary.trash ?? summary.sampah ?? 0})`;
   }
   renderPagination();
 }
 function toast(message) { const node = document.querySelector("#toast"); node.textContent = message; node.classList.add("show"); setTimeout(() => node.classList.remove("show"), 2600); }
+
+// Jumlah produk unggulan aktif total (dari server, fallback hitung lokal).
+function featuredTotal() {
+  const summaryCount = Number(serverSummary?.featured);
+  if (Number.isFinite(summaryCount)) return summaryCount;
+  return products.filter(p => p.featured && !p.deletedAt).length;
+}
+// Boleh menandai `product` sebagai unggulan bila belum unggulan & kuota 4 belum penuh.
+function canMarkFeatured(product) {
+  return Boolean(product?.featured) || featuredTotal() < MAX_FEATURED;
+}
 
 // Pesan error spesifik di dalam modal form.
 const PHOTO_ERROR_MESSAGE = "Gagal: Ukuran foto maksimal 5 MB dan format harus JPG/PNG/WEBP.";
@@ -122,10 +148,60 @@ rows.addEventListener("click", event => {
   const button = event.target.closest("button[data-action]"); if (!button) return;
   const product = products.find(p => String(p.id) === button.dataset.id); if (!product) return;
   if (button.dataset.action === "edit") openDialog(product);
-  if (button.dataset.action === "featured") persistProduct(product.id, {featured:!product.featured});
+  if (button.dataset.action === "featured") {
+    // Validasi maksimal 4 produk unggulan.
+    if (!product.featured && !canMarkFeatured(product)) { toast(FEATURED_LIMIT_MESSAGE); return; }
+    persistProduct(product.id, {featured:!product.featured});
+  }
   if (button.dataset.action === "stock") persistProduct(product.id, {stockQty:product.inStock ? 0 : Math.max(1, Number(product.stockQty) || 0)});
   if (button.dataset.action === "archive") persistProduct(product.id, {archived:!product.archived});
+  if (button.dataset.action === "delete") softDeleteProduct(product);
+  if (button.dataset.action === "restore") restoreProduct(product);
+  if (button.dataset.action === "permanent") permanentDeleteProduct(product);
 });
+
+// Hapus (soft delete): konfirmasi -> DELETE /api/products/:id
+async function softDeleteProduct(product) {
+  if (!window.confirm(`Hapus produk "${product.name}"? Produk akan dipindahkan ke Sampah dan dapat dipulihkan dalam 30 hari.`)) return;
+  try {
+    if (!usingFallback) await request(`${API_BASE}/api/products/${encodeURIComponent(product.id)}`, {method:"DELETE"});
+    else { product.deletedAt = new Date().toISOString(); }
+    if (usingFallback) render();
+    else await loadProducts();
+    toast("Produk dipindahkan ke Sampah.");
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) window.location.replace("../login/login.html");
+    else toast(error.message || "Produk gagal dihapus.");
+  }
+}
+// Pulihkan dari Sampah: konfirmasi -> PATCH /api/products/:id/restore
+async function restoreProduct(product) {
+  if (!window.confirm(`Pulihkan produk "${product.name}"?`)) return;
+  try {
+    if (!usingFallback) await request(`${API_BASE}/api/products/${encodeURIComponent(product.id)}/restore`, {method:"PATCH"});
+    else { product.deletedAt = null; }
+    if (usingFallback) render();
+    else await loadProducts();
+    toast("Produk berhasil dipulihkan.");
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) window.location.replace("../login/login.html");
+    else toast(error.message || "Produk gagal dipulihkan.");
+  }
+}
+// Hapus permanen: konfirmasi -> DELETE /api/products/:id/permanent
+async function permanentDeleteProduct(product) {
+  if (!window.confirm(`Hapus produk "${product.name}" secara PERMANEN? Tindakan ini tidak dapat dibatalkan dan file foto akan ikut terhapus.`)) return;
+  try {
+    if (!usingFallback) await request(`${API_BASE}/api/products/${encodeURIComponent(product.id)}/permanent`, {method:"DELETE"});
+    products = products.filter(p => String(p.id) !== String(product.id));
+    if (usingFallback) render();
+    else await loadProducts();
+    toast("Produk dihapus permanen.");
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) window.location.replace("../login/login.html");
+    else toast(error.message || "Produk gagal dihapus permanen.");
+  }
+}
 function openDialog(product) {
   form.reset(); form.elements.id.value = product?.id || "";
   clearFormError();
@@ -225,6 +301,15 @@ form.addEventListener("submit", async event => {
     featured:data.has("featured"),
     published:data.has("published")
   };
+  // Validasi maksimal 4 produk unggulan.
+  if (product.featured) {
+    const editing = id ? products.find(p => String(p.id) === String(id)) : null;
+    if (!canMarkFeatured(editing)) {
+      showFormError(FEATURED_LIMIT_MESSAGE);
+      toast(FEATURED_LIMIT_MESSAGE);
+      return;
+    }
+  }
   try {
     if (!usingFallback) {
       const result = id ? await api(`/${encodeURIComponent(id)}`, {method:"PUT",body:JSON.stringify(product)}) : await api("", {method:"POST",body:JSON.stringify(product)});

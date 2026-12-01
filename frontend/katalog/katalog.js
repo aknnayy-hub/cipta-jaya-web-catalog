@@ -360,7 +360,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const params = new URLSearchParams(window.location.search);
   // Dukung parameter URL ?category=... (serta ?kategori=... lama) dari halaman lain.
   const initialCat = params.get("category") || params.get("kategori");
+  const initialSearch = params.get("search") || params.get("q") || "";
   const categoryFilter = document.getElementById("categoryFilter");
+  // Dukung parameter URL ?search=... (dari dropdown pencarian halaman awal).
+  if (initialSearch) {
+    const headerSearchEl = document.getElementById("headerSearch");
+    if (headerSearchEl) headerSearchEl.value = initialSearch;
+  }
 
   if (initialCat) activeCategory = initialCat;
   if (categoryFilter) {

@@ -7,3 +7,4 @@
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition-duration:.01ms!important}}
 .photo-upload-wrap{display:grid;gap:8px}.photo-file-input{padding:6px 0;font-size:12px}.photo-preview{display:none;width:80px;height:80px;border-radius:9px;overflow:hidden;border:1px solid #dce3f2;background:#eff3ff}.photo-preview.has-image{display:block}.photo-preview img{width:100%;height:100%;object-fit:cover}.photo-hint{color:#68748b;font-size:11px}.upload-progress{font-size:11px;color:#53607a;margin-top:2px}
 .form-error{margin:10px 0 0;padding:10px 12px;border:1px solid #f2c2c2;border-radius:9px;background:#fff1f1;color:#a52a2e;font-size:12px;font-weight:600;line-height:1.45}.form-error[hidden]{display:none}
+.row-actions .danger{background:#fde8ea;color:#c90016}.row-actions .restore{background:#e3f5ea;color:#15803d}

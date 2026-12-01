@@ -1,11 +1,12 @@
 const path = require("node:path");
+const fs = require("node:fs");
 const bcrypt = require("bcryptjs");
 const express = require("express");
 const session = require("express-session");
 const helmet = require("helmet");
 const {rateLimit} = require("express-rate-limit");
 const {randomUUID} = require("node:crypto");
-const {uploadSingle, PHOTO_ERROR_MESSAGE, saveImageAsWebp} = require("./upload");
+const {uploadSingle, PHOTO_ERROR_MESSAGE, saveImageAsWebp, UPLOAD_DIR} = require("./upload");
 
 const FRONTEND_ROOT = path.resolve(__dirname, "..", "frontend");
 const UPLOADS_ROOT = path.resolve(__dirname, "..", "uploads");
@@ -14,6 +15,9 @@ const SESSION_MAX_AGE = 8 * 60 * 60 * 1000;
 // Pesan error produk yang spesifik & konsisten (frontend membaca `message`/`error`).
 const DUPLICATE_SKU_MESSAGE = "Gagal: Kode SKU sudah digunakan oleh produk lain.";
 const DUPLICATE_NAME_MESSAGE = "Gagal: Nama produk sudah terdaftar.";
+// Maksimal 4 produk unggulan (featured); halaman awal menampilkan hanya 4 produk unggulan.
+const MAX_FEATURED_PRODUCTS = 4;
+const FEATURED_LIMIT_MESSAGE = "Gagal: Maksimal 4 produk unggulan. Lepas tanda unggulan pada produk lain terlebih dahulu.";
 const CATEGORY_SEARCH = {
   "Semen & Pasir": ["semen", "mortar", "pasir", "perekat", "acian"],
   "Besi & Baja": ["besi", "baja", "tulangan", "kawat"],
@@ -25,6 +29,12 @@ const CATEGORY_SEARCH = {
 
 function isBoolean(value) {
   return value === true || value === false;
+}
+
+function toIsoDate(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 function productView(row) {
@@ -51,6 +61,7 @@ function productView(row) {
     featured: Boolean(row.featured),
     published: Boolean(row.published),
     archived: Boolean(row.archived),
+    deletedAt: toIsoDate(row.deleted_at),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -138,6 +149,116 @@ function slugify(value) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 200) || randomUUID();
+}
+
+// === Soft Delete (masa tenggang 30 hari) ===
+const PRODUCT_PHOTO_URL_PREFIX = "/uploads/products/";
+const PRODUCT_PHOTO_UPLOAD_PREFIX = "uploads/products/";
+// Masa tenggang soft delete: produk yang dihapus sementara > 30 hari dibersihkan permanen.
+
+// Petakan path gambar produk ke file lokal di uploads/products/.
+// Hanya file di dalam UPLOAD_DIR yang boleh di-unlink (cegah path traversal);
+// URL eksternal, path aplikasi, atau file di luar folder uploads diabaikan.
+function resolveProductPhotoPath(candidate, uploadDir = UPLOAD_DIR) {
+  if (typeof candidate !== "string") return null;
+  let value = candidate.trim();
+  if (!value) return null;
+  value = value.split(/[?#]/, 1)[0];
+  let relative = null;
+  if (value.startsWith(PRODUCT_PHOTO_URL_PREFIX)) {
+    relative = value.slice(PRODUCT_PHOTO_URL_PREFIX.length);
+  } else if (value.startsWith(PRODUCT_PHOTO_UPLOAD_PREFIX)) {
+    relative = value.slice(PRODUCT_PHOTO_UPLOAD_PREFIX.length);
+  } else {
+    try {
+      const parsed = new URL(value);
+      if (parsed.pathname.startsWith(PRODUCT_PHOTO_URL_PREFIX)) {
+        relative = parsed.pathname.slice(PRODUCT_PHOTO_URL_PREFIX.length);
+      }
+    } catch { /* bukan URL absolut */ }
+  }
+  if (relative === null || relative === "") return null;
+  try { relative = decodeURIComponent(relative); } catch { /* pakai apa adanya */ }
+  if (relative.includes("/") || relative.includes("\\") || relative.includes("\0")) return null;
+  if (relative.split(/[\\/]/).includes("..") || relative === "." || relative === "..") return null;
+  const base = path.resolve(uploadDir);
+  const resolved = path.resolve(base, relative);
+  if (resolved !== path.join(base, relative)) return null;
+  if (!resolved.startsWith(base + path.sep)) return null;
+  return resolved;
+}
+
+// Kumpulkan semua file foto lokal milik produk (foto utama + galeri).
+function collectProductPhotoPaths(product, uploadDir = UPLOAD_DIR) {
+  const candidates = [];
+  if (typeof product.image === "string") candidates.push(product.image);
+  let gallery = product.gallery;
+  if (typeof gallery === "string") {
+    try { gallery = JSON.parse(gallery); } catch { gallery = []; }
+  }
+  if (Array.isArray(gallery)) {
+    for (const item of gallery) {
+      if (typeof item === "string") candidates.push(item);
+      else if (item && typeof item === "object") {
+        for (const key of ["url", "src", "image", "path", "filename"]) {
+          if (typeof item[key] === "string") candidates.push(item[key]);
+        }
+      }
+    }
+  }
+  const files = new Set();
+  for (const candidate of candidates) {
+    const resolved = resolveProductPhotoPath(candidate, uploadDir);
+    if (resolved) files.add(resolved);
+  }
+  return [...files];
+}
+
+// Hapus file foto via fs.unlink; abaikan file yang sudah tidak ada.
+function unlinkFile(filePath) {
+  return new Promise(resolve => {
+    fs.unlink(filePath, error => {
+      if (error && error.code !== "ENOENT") console.error("Gagal menghapus file foto:", filePath, error.message);
+      resolve();
+    });
+  });
+}
+
+async function unlinkProductPhotos(product, uploadDir = UPLOAD_DIR) {
+  const photoPaths = collectProductPhotoPaths(product, uploadDir);
+  for (const filePath of photoPaths) await unlinkFile(filePath);
+}
+
+// Hapus permanen satu produk dari MySQL + file foto terkait di uploads/products/.
+async function deleteProductPermanently(pool, productId, uploadDir = UPLOAD_DIR) {
+  const id = String(productId);
+  const [rows] = await pool.execute("SELECT * FROM products WHERE id = ? LIMIT 1", [id]);
+  const product = rows[0];
+  if (!product) return {deleted: false};
+  await pool.execute("DELETE FROM products WHERE id = ?", [id]);
+  await unlinkProductPhotos(product, uploadDir);
+  return {deleted: true, product};
+}
+
+// Pembersihan otomatis: hapus permanen produk & file foto yang
+// deleted_at < NOW() - INTERVAL 30 DAY (masa tenggang soft delete 30 hari).
+async function purgeExpiredDeletedProducts(pool, uploadDir = UPLOAD_DIR) {
+  const [rows] = await pool.execute(
+    `SELECT * FROM products
+     WHERE deleted_at IS NOT NULL AND deleted_at < NOW() - INTERVAL 30 DAY`
+  );
+  let purged = 0;
+  for (const product of rows) {
+    try {
+      await pool.execute("DELETE FROM products WHERE id = ?", [String(product.id)]);
+    } catch (error) {
+      console.error("Pembersihan produk sampah gagal menghapus produk:", product.id, error.message);
+      continue;
+    }
+    await unlinkProductPhotos(product, uploadDir);
+    purged += 1;
+  }
+  return purged;
 }
 
 function createApp({pool, sessionStore, env = process.env}) {
@@ -272,7 +393,7 @@ function createApp({pool, sessionStore, env = process.env}) {
   });
 
   app.get("/api/products", async (req, res, next) => {
-    const conditions = ["p.published = 1", "p.archived = 0"];
+    const conditions = ["p.published = 1", "p.archived = 0", "p.deleted_at IS NULL"];
     const values = [];
     if (req.query.featured === "true") conditions.push("p.featured = 1");
     if (req.query.exclude) {
@@ -310,10 +431,10 @@ function createApp({pool, sessionStore, env = process.env}) {
         pool.execute(`SELECT p.* FROM products p WHERE ${where} ORDER BY ${sort} LIMIT ?`, [...values, limit]),
         pool.execute(`SELECT COUNT(*) AS total FROM products p WHERE ${where}`, values),
         pool.execute(
-          "SELECT category, COUNT(*) AS total FROM products WHERE published = 1 AND archived = 0 GROUP BY category"
+          "SELECT category, COUNT(*) AS total FROM products WHERE published = 1 AND archived = 0 AND deleted_at IS NULL GROUP BY category"
         ),
-        pool.execute("SELECT MAX(updated_at) AS last_updated FROM products WHERE published = 1 AND archived = 0"),
-        pool.execute("SELECT COUNT(*) AS total FROM products WHERE published = 1 AND archived = 0")
+        pool.execute("SELECT MAX(updated_at) AS last_updated FROM products WHERE published = 1 AND archived = 0 AND deleted_at IS NULL"),
+        pool.execute("SELECT COUNT(*) AS total FROM products WHERE published = 1 AND archived = 0 AND deleted_at IS NULL")
       ]);
       const categoryCounts = Object.fromEntries(categoryRows.map(row => [row.category, Number(row.total)]));
       res.json({
@@ -330,7 +451,7 @@ function createApp({pool, sessionStore, env = process.env}) {
   app.get("/api/products/:id", async (req, res, next) => {
     try {
       const [rows] = await pool.execute(
-        "SELECT p.* FROM products p WHERE p.id = ? AND p.published = 1 AND p.archived = 0 LIMIT 1",
+        "SELECT p.* FROM products p WHERE p.id = ? AND p.published = 1 AND p.archived = 0 AND p.deleted_at IS NULL LIMIT 1",
         [String(req.params.id)]
       );
       if (!rows.length) return res.status(404).json({message: "Produk tidak ditemukan."});
@@ -347,10 +468,18 @@ function createApp({pool, sessionStore, env = process.env}) {
     const conditions = [];
     const values = [];
     const status = String(req.query.status || "all");
-    if (status === "published") conditions.push("published = 1 AND archived = 0");
-    else if (status === "out") conditions.push("stock_qty = 0 AND archived = 0");
-    else if (status === "archived") conditions.push("archived = 1");
-    else if (status === "draft") conditions.push("published = 0 AND archived = 0");
+    const trash = status === "trash" || status === "sampah";
+    if (trash) {
+      // Tab Sampah: hanya produk yang di-soft-delete (masa tenggang 30 hari).
+      conditions.push("deleted_at IS NOT NULL");
+    } else {
+      // Produk yang sudah di-soft-delete tidak tampil di tab lain.
+      conditions.push("deleted_at IS NULL");
+      if (status === "published") conditions.push("published = 1 AND archived = 0");
+      else if (status === "out") conditions.push("stock_qty = 0 AND archived = 0");
+      else if (status === "archived") conditions.push("archived = 1");
+      else if (status === "draft") conditions.push("published = 0 AND archived = 0");
+    }
     if (search) {
       conditions.push("(name LIKE ? OR sku LIKE ? OR category LIKE ?)");
       const term = `%${search}%`;
@@ -368,8 +497,11 @@ function createApp({pool, sessionStore, env = process.env}) {
             SUM(stock_qty = 0 AND archived = 0) AS outOfStock,
             SUM(archived = 1) AS archived,
             SUM(published = 0 AND archived = 0) AS draft,
-            SUM(published = 1 AND archived = 0) AS published
-           FROM products`
+            SUM(published = 1 AND archived = 0) AS published,
+            (SELECT COUNT(*) FROM products WHERE deleted_at IS NOT NULL) AS trash,
+            (SELECT COUNT(*) FROM products WHERE deleted_at IS NOT NULL) AS sampah
+           FROM products
+           WHERE deleted_at IS NULL`
         )
       ]);
       res.json({
@@ -399,6 +531,20 @@ function createApp({pool, sessionStore, env = process.env}) {
   const respondProductError = (res, message, field, status = 400) =>
     res.status(status).json({message, error: message, ...(field ? {field} : {})});
 
+  // Hitung produk unggulan aktif (kecuali produk yang sedang diedit & produk sampah).
+  async function countFeaturedProducts(excludeId = null) {
+    const base = "SELECT COUNT(*) AS total FROM products WHERE featured = 1 AND deleted_at IS NULL";
+    const [rows] = excludeId === null
+      ? await pool.execute(base)
+      : await pool.execute(`${base} AND id <> ?`, [String(excludeId)]);
+    return Number(rows[0]?.total || 0);
+  }
+  // Validasi maksimal 4 produk unggulan; `excludeId` mengecualikan produk itu sendiri saat edit.
+  async function checkFeaturedLimit(excludeId = null) {
+    const featuredCount = await countFeaturedProducts(excludeId);
+    return featuredCount >= MAX_FEATURED_PRODUCTS ? FEATURED_LIMIT_MESSAGE : null;
+  }
+
   async function handleCreateProduct(req, res, next) {
     const result = validateProduct(req.body);
     if (result.error) return respondProductError(res, result.error, null);
@@ -409,6 +555,10 @@ function createApp({pool, sessionStore, env = process.env}) {
       // Cek duplikat nama terlebih dahulu.
       if (await findDuplicateName(product.name)) {
         return respondProductError(res, DUPLICATE_NAME_MESSAGE, "name");
+      }
+      // Validasi maksimal 4 produk unggulan.
+      if (product.featured && await checkFeaturedLimit(null)) {
+        return respondProductError(res, FEATURED_LIMIT_MESSAGE, "featured");
       }
       const [existing] = await pool.execute("SELECT id FROM products WHERE slug = ? LIMIT 1", [baseSlug]);
       const slug = existing.length ? `${baseSlug}-${id.slice(0, 8)}` : baseSlug;
@@ -439,6 +589,10 @@ function createApp({pool, sessionStore, env = process.env}) {
       // Cek duplikat nama terlebih dahulu, kecualikan produk itu sendiri.
       if (await findDuplicateName(product.name, id)) {
         return respondProductError(res, DUPLICATE_NAME_MESSAGE, "name");
+      }
+      // Validasi maksimal 4 produk unggulan, kecualikan produk itu sendiri.
+      if (product.featured && await checkFeaturedLimit(id)) {
+        return respondProductError(res, FEATURED_LIMIT_MESSAGE, "featured");
       }
       await pool.execute(
         `UPDATE products SET name = ?, sku = ?, category = ?, description = ?, price = ?,
@@ -498,14 +652,20 @@ function createApp({pool, sessionStore, env = process.env}) {
     }
     const fields = [];
     const values = [];
+    let markingFeatured = false;
     for (const [key, value] of entries) {
       const [column, normalize] = allowed[key];
       const normalized = normalize(value);
       if (normalized === null) return res.status(400).json({message: `Nilai ${key} tidak valid.`});
+      if (key === "featured" && normalized === 1) markingFeatured = true;
       fields.push(`${column} = ?`);
       values.push(normalized);
     }
     try {
+      // Validasi maksimal 4 produk unggulan, kecualikan produk itu sendiri.
+      if (markingFeatured && await checkFeaturedLimit(String(req.params.id))) {
+        return respondProductError(res, FEATURED_LIMIT_MESSAGE, "featured");
+      }
       await pool.execute(
         `UPDATE products SET ${fields.join(", ")} WHERE id = ?`,
         [...values, String(req.params.id)]
@@ -517,6 +677,57 @@ function createApp({pool, sessionStore, env = process.env}) {
       next(error);
     }
   });
+
+  // === Soft Delete (masa tenggang 30 hari) ===
+  // Hapus sementara: set deleted_at = NOW(); produk disembunyikan dari list & katalog publik.
+  const handleSoftDeleteProduct = async (req, res, next) => {
+    const id = String(req.params.id);
+    try {
+      const [rows] = await pool.execute("SELECT id FROM products WHERE id = ? LIMIT 1", [id]);
+      if (!rows.length) return res.status(404).json({message: "Produk tidak ditemukan."});
+      await pool.execute("UPDATE products SET deleted_at = NOW() WHERE id = ?", [id]);
+      res.json({message: "Produk dipindahkan ke Sampah. Dapat dipulihkan dalam 30 hari.", id});
+    } catch (error) {
+      next(error);
+    }
+  };
+  // Pulihkan produk dari Sampah: set deleted_at = NULL.
+  const handleRestoreProduct = async (req, res, next) => {
+    const id = String(req.params.id);
+    try {
+      const [rows] = await pool.execute("SELECT id FROM products WHERE id = ? LIMIT 1", [id]);
+      if (!rows.length) return res.status(404).json({message: "Produk tidak ditemukan."});
+      await pool.execute("UPDATE products SET deleted_at = NULL WHERE id = ?", [id]);
+      const [updated] = await pool.execute("SELECT * FROM products WHERE id = ? LIMIT 1", [id]);
+      res.json({message: "Produk berhasil dipulihkan.", data: updated.length ? productView(updated[0]) : null});
+    } catch (error) {
+      next(error);
+    }
+  };
+  // Hapus permanen: hapus baris MySQL + file foto terkait di uploads/products/ via fs.unlink.
+  const handlePermanentDeleteProduct = async (req, res, next) => {
+    const id = String(req.params.id);
+    try {
+      const result = await deleteProductPermanently(pool, id);
+      if (!result.deleted) return res.status(404).json({message: "Produk tidak ditemukan."});
+      res.json({message: "Produk dihapus permanen.", id});
+    } catch (error) {
+      // FK ke order_items: produk sudah terpakai di pesanan; hapus permanen tidak diizinkan.
+      if (error.code === "ER_ROW_IS_REFERENCED_2" || error.code === "ER_ROW_IS_REFERENCED") {
+        const message = "Produk tidak dapat dihapus permanen karena sudah dipakai pada pesanan.";
+        return res.status(409).json({message, error: message});
+      }
+      next(error);
+    }
+  };
+
+  // Alias penamaan endpoint pada permintaan + varian admin; semua tetap dilindungi admin.
+  app.delete("/api/products/:id/permanent", requireAdmin, handlePermanentDeleteProduct);
+  app.delete("/api/admin/products/:id/permanent", requireAdmin, handlePermanentDeleteProduct);
+  app.delete("/api/products/:id", requireAdmin, handleSoftDeleteProduct);
+  app.delete("/api/admin/products/:id", requireAdmin, handleSoftDeleteProduct);
+  app.patch("/api/products/:id/restore", requireAdmin, handleRestoreProduct);
+  app.patch("/api/admin/products/:id/restore", requireAdmin, handleRestoreProduct);
 
   app.post("/api/orders/checkout-intent", checkoutLimiter, async (req, res, next) => {
     const items = req.body?.items;
@@ -548,7 +759,7 @@ function createApp({pool, sessionStore, env = process.env}) {
       const placeholders = ids.map(() => "?").join(",");
       const [products] = await connection.execute(
         `SELECT id, name, sku, unit, price, wholesale_price, wholesale_min, stock_qty FROM products
-         WHERE id IN (${placeholders}) AND published = 1 AND archived = 0
+         WHERE id IN (${placeholders}) AND published = 1 AND archived = 0 AND deleted_at IS NULL
          ORDER BY id FOR UPDATE`,
         ids
       );
@@ -668,4 +879,12 @@ function createApp({pool, sessionStore, env = process.env}) {
   return app;
 }
 
-module.exports = {createApp, productView, validateProduct};
+module.exports = {
+  createApp,
+  productView,
+  validateProduct,
+  deleteProductPermanently,
+  purgeExpiredDeletedProducts,
+  collectProductPhotoPaths,
+  resolveProductPhotoPath
+};

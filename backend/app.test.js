@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const {after, before, test} = require("node:test");
 const bcrypt = require("bcryptjs");
 const session = require("express-session");
-const {createApp, validateProduct} = require("./app");
+const {createApp, validateProduct, purgeExpiredDeletedProducts} = require("./app");
 
 let server;
 let baseUrl;
@@ -310,6 +310,118 @@ test("photo upload rejects non-image format and files over 5 MB with a specific 
   const tooBigRes = await fetch(`${base}/api/admin/upload`, {method: "POST", headers: {Cookie: cookie}, body: tooBig});
   assert.equal(tooBigRes.status, 400);
   assert.equal((await tooBigRes.json()).message, PHOTO_ERROR);
+});
+
+test("soft delete / restore / permanent delete manage products.deleted_at and files", async t => {
+  const calls = [];
+  const pool = {
+    async execute(sql, params) {
+      calls.push({sql, params});
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.startsWith("SELECT id FROM products")) return [[{id: "abc"}], []];
+      if (sql.startsWith("SELECT * FROM products WHERE id")) return [[{id: "abc", name: "Produk", image: "", gallery: null}], []];
+      return [[], []];
+    }
+  };
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+  const auth = {"Content-Type": "application/json", Cookie: cookie};
+
+  // DELETE /api/products/:id -> soft delete
+  const del = await fetch(`${base}/api/products/abc`, {method: "DELETE", headers: auth});
+  assert.equal(del.status, 200);
+  assert.ok(calls.some(c => c.sql === "UPDATE products SET deleted_at = NOW() WHERE id = ?" && c.params[0] === "abc"));
+
+  // PATCH /api/products/:id/restore -> pulihkan
+  const rest = await fetch(`${base}/api/products/abc/restore`, {method: "PATCH", headers: auth});
+  assert.equal(rest.status, 200);
+  assert.ok(calls.some(c => c.sql === "UPDATE products SET deleted_at = NULL WHERE id = ?" && c.params[0] === "abc"));
+
+  // DELETE /api/products/:id/permanent -> hapus baris MySQL
+  const perm = await fetch(`${base}/api/products/abc/permanent`, {method: "DELETE", headers: auth});
+  assert.equal(perm.status, 200);
+  assert.ok(calls.some(c => c.sql === "DELETE FROM products WHERE id = ?" && c.params[0] === "abc"));
+
+  // Mutasi produk tetap membutuhkan sesi admin.
+  const denied = await fetch(`${base}/api/products/abc`, {method: "DELETE"});
+  assert.equal(denied.status, 401);
+});
+
+test("purgeExpiredDeletedProducts removes rows where deleted_at < NOW() - INTERVAL 30 DAY", async () => {
+  const calls = [];
+  const pool = {
+    async execute(sql, params) {
+      calls.push({sql, params});
+      if (sql.includes("INTERVAL 30 DAY")) return [[{id: "old", image: "", gallery: null}], []];
+      return [[], []];
+    }
+  };
+  const purged = await purgeExpiredDeletedProducts(pool);
+  assert.equal(purged, 1);
+  assert.ok(calls.some(c => c.sql.includes("deleted_at < NOW() - INTERVAL 30 DAY")));
+  assert.ok(calls.some(c => c.sql === "DELETE FROM products WHERE id = ?" && c.params[0] === "old"));
+});
+
+test("admin product list excludes soft-deleted rows and exposes a Sampah trash view", async t => {
+  const calls = [];
+  const pool = {
+    async execute(sql, params) {
+      calls.push({sql, params});
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.startsWith("SELECT COUNT(*) AS total FROM products")) return [[{total: 0}], []];
+      if (sql.startsWith("SELECT COUNT(*) AS total,")) return [[{total: 0, featured: 0, ready: 0, outOfStock: 0, archived: 0, draft: 0, published: 0, trash: 0, sampah: 0}], []];
+      return [[], []];
+    }
+  };
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+  const headers = {Cookie: cookie};
+
+  await fetch(`${base}/api/admin/products?status=all`, {headers});
+  assert.ok(calls.some(c => c.sql.includes("FROM products WHERE deleted_at IS NULL") || c.sql.includes("products WHERE deleted_at IS NULL ORDER BY")));
+  assert.ok(calls.some(c => c.sql.startsWith("SELECT * FROM products") && c.sql.includes("deleted_at IS NULL")));
+
+  calls.length = 0;
+  const trash = await fetch(`${base}/api/admin/products?status=sampah`, {headers});
+  assert.equal(trash.status, 200);
+  assert.ok(calls.some(c => c.sql.startsWith("SELECT * FROM products") && c.sql.includes("deleted_at IS NOT NULL")));
+});
+
+test("rejects marking more than 4 products as featured (max 4 unggulan)", async t => {
+  const pool = {
+    async execute(sql) {
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.includes("FROM products WHERE name")) return [[], []];
+      // Sudah ada 4 produk unggulan.
+      if (sql.startsWith("SELECT COUNT(*) AS total FROM products WHERE featured")) return [[{total: 4}], []];
+      return [[], []];
+    }
+  };
+  const {server, base, cookie} = await adminProductApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+  const auth = {"Content-Type": "application/json", Cookie: cookie};
+  const MSG = "Gagal: Maksimal 4 produk unggulan. Lepas tanda unggulan pada produk lain terlebih dahulu.";
+
+  // Buat produk baru dengan unggulan=true saat sudah ada 4.
+  const create = await fetch(`${base}/api/admin/products`, {
+    method: "POST", headers: auth, body: JSON.stringify({...validProductBody, featured: true})
+  });
+  assert.equal(create.status, 400);
+  assert.equal((await create.json()).message, MSG);
+
+  // Ubah produk -> unggulan=true saat sudah ada 4.
+  const update = await fetch(`${base}/api/admin/products/abc`, {
+    method: "PUT", headers: auth, body: JSON.stringify({...validProductBody, featured: true})
+  });
+  assert.equal(update.status, 400);
+  assert.equal((await update.json()).message, MSG);
+
+  // PATCH parsial -> unggulan=true saat sudah ada 4.
+  const patch = await fetch(`${base}/api/admin/products/abc`, {
+    method: "PATCH", headers: auth, body: JSON.stringify({featured: true})
+  });
+  assert.equal(patch.status, 400);
+  assert.equal((await patch.json()).message, MSG);
 });
 
 test("checkout stores a pending order using current stock and wholesale price", async t => {
