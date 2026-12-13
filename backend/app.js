@@ -5,7 +5,7 @@ const express = require("express");
 const session = require("express-session");
 const helmet = require("helmet");
 const {rateLimit} = require("express-rate-limit");
-const {randomUUID} = require("node:crypto");
+const {randomInt, randomUUID} = require("node:crypto");
 const {uploadSingle, PHOTO_ERROR_MESSAGE, saveImageAsWebp, UPLOAD_DIR} = require("./upload");
 
 const FRONTEND_ROOT = path.resolve(__dirname, "..", "frontend");
@@ -35,6 +35,95 @@ function toIsoDate(value) {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+// === Pesanan WhatsApp: checkout (pending) -> konfirmasi admin (completed) ===
+const ORDER_STATUSES = new Set(["pending", "completed", "cancelled"]);
+const ORDER_CODE_ATTEMPTS = 100;
+
+function httpError(status, message) {
+  return Object.assign(new Error(message), {status});
+}
+
+// Format kode pesanan: CJ-XXXX (4 digit). Unik dijaga oleh UNIQUE KEY di MySQL
+// dan percobaan ulang saat INSERT mendeteksi ER_DUP_ENTRY.
+function generateOrderCode() {
+  return `CJ-${String(randomInt(1000, 10000))}`;
+}
+
+function orderItemView(row) {
+  return {
+    id: row.id == null ? null : Number(row.id),
+    order_id: row.order_id,
+    product_id: row.product_id,
+    product_name: row.product_name,
+    price: Number(row.price),
+    qty: Number(row.qty),
+    subtotal: Number(row.subtotal)
+  };
+}
+
+function orderView(row, items = []) {
+  return {
+    id: row.id,
+    order_code: row.order_code,
+    customer_name: row.customer_name,
+    customer_phone: row.customer_phone || "",
+    notes: row.notes || "",
+    status: row.status,
+    total_amount: Number(row.total_amount || 0),
+    created_at: toIsoDate(row.created_at),
+    confirmed_at: toIsoDate(row.confirmed_at),
+    items: items.map(orderItemView)
+  };
+}
+
+// Simpan header pesanan pending. Kode pesanan diulang otomatis jika bentrok.
+async function insertPendingOrderRow(connection, order) {
+  for (let attempt = 0; attempt < ORDER_CODE_ATTEMPTS; attempt += 1) {
+    const orderCode = generateOrderCode();
+    try {
+      await connection.execute(
+        `INSERT INTO orders
+          (id, order_code, customer_name, customer_phone, total_amount, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [order.id, orderCode, order.customerName, order.customerPhone, order.totalAmount, "pending", order.notes]
+      );
+      return orderCode;
+    } catch (error) {
+      if (error?.code === "ER_DUP_ENTRY" && attempt < ORDER_CODE_ATTEMPTS - 1) continue;
+      throw error;
+    }
+  }
+  throw httpError(500, "Gagal membuat kode pesanan unik.");
+}
+
+// Validasi daftar item final yang dikirim admin saat konfirmasi pesanan.
+// Harga boleh dikirim frontend; jika tidak ada, harga diambil dari tabel products.
+function parseConfirmItems(input) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 200) {
+    throw httpError(400, "Daftar item final pesanan wajib diisi dengan benar.");
+  }
+  return input.map(item => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw httpError(400, "Item pesanan tidak valid.");
+    }
+    const productId = String(item.product_id ?? item.productId ?? item.id ?? "").trim();
+    const productName = String(item.product_name ?? item.productName ?? item.name ?? "").trim();
+    const qty = Number(item.qty ?? item.quantity);
+    const rawPrice = item.price ?? item.unit_price ?? item.unitPrice;
+    const price = rawPrice == null || rawPrice === "" ? null : Number(rawPrice);
+    if (!productId || productId.length > 36 || !Number.isSafeInteger(qty) || qty < 1 || qty > 100000) {
+      throw httpError(400, "Produk atau jumlah item pesanan tidak valid.");
+    }
+    if (productName.length > 180) {
+      throw httpError(400, "Nama produk pada item pesanan terlalu panjang.");
+    }
+    if (price !== null && (!Number.isSafeInteger(price) || price < 0)) {
+      throw httpError(400, "Harga item pesanan tidak valid.");
+    }
+    return {productId, productName, qty, price, subtotal: null};
+  });
 }
 
 function productView(row) {
@@ -729,28 +818,44 @@ function createApp({pool, sessionStore, env = process.env}) {
   app.patch("/api/products/:id/restore", requireAdmin, handleRestoreProduct);
   app.patch("/api/admin/products/:id/restore", requireAdmin, handleRestoreProduct);
 
-  app.post("/api/orders/checkout-intent", checkoutLimiter, async (req, res, next) => {
-    const items = req.body?.items;
-    const customer = req.body?.customer;
-    const name = String(customer?.name || "").trim();
-    const address = String(customer?.address || "").trim();
-    const notes = String(customer?.notes || "").trim();
-    if (!Array.isArray(items) || items.length < 1 || items.length > 50
-        || !name || name.length > 100 || !address || address.length > 500 || notes.length > 300) {
+  // === Pesanan WhatsApp ===
+  // Alur: checkout pelanggan (pending, stok TIDAK dikurangi) -> admin
+  // mengonfirmasi item final (completed, stok dikurangi) atau membatalkan.
+  const createOrderHandler = async (req, res, next, {legacy = false} = {}) => {
+    const rawItems = req.body?.items;
+    const customer = req.body?.customer || {};
+    const name = String(req.body?.customer_name ?? req.body?.customerName ?? customer.name ?? "").trim();
+    const phone = String(
+      req.body?.customer_phone ?? req.body?.customerPhone
+      ?? customer.phone ?? customer.phoneNumber ?? customer.whatsapp ?? ""
+    ).trim();
+    const notesInput = String(req.body?.notes ?? customer.notes ?? "").trim();
+    const address = String(customer.address ?? "").trim();
+    // Skema baru tidak punya kolom alamat; alias checkout lama yang masih
+    // mengirim address tetap disimpan sebagai catatan bila notes kosong.
+    const notes = notesInput || address;
+    if (!name || name.length > 100 || phone.length > 30 || notes.length > 500
+        || !Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 50) {
       return res.status(400).json({message: "Data pemesan dan daftar barang wajib diisi dengan benar."});
     }
+
     const quantities = new Map();
-    for (const item of items) {
-      const productId = String(item?.productId || "");
-      const quantity = Number(item?.quantity);
-      if (!productId || productId.length > 36 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) {
-        return res.status(400).json({message: "Produk atau jumlah pesanan tidak valid."});
+    try {
+      for (const item of rawItems) {
+        const productId = String(item?.product_id ?? item?.productId ?? item?.id ?? "").trim();
+        const quantity = Number(item?.qty ?? item?.quantity);
+        if (!productId || productId.length > 36 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) {
+          throw httpError(400, "Produk atau jumlah pesanan tidak valid.");
+        }
+        const nextQty = (quantities.get(productId) || 0) + quantity;
+        if (nextQty > 100000) throw httpError(400, "Jumlah produk melampaui batas pemesanan.");
+        quantities.set(productId, nextQty);
       }
-      quantities.set(productId, (quantities.get(productId) || 0) + quantity);
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({message: error.message, error: error.message});
+      return next(error);
     }
-    if ([...quantities.values()].some(quantity => quantity > 100000)) {
-      return res.status(400).json({message: "Jumlah produk melampaui batas pemesanan."});
-    }
+
     let connection;
     try {
       connection = await pool.getConnection();
@@ -758,68 +863,297 @@ function createApp({pool, sessionStore, env = process.env}) {
       const ids = [...quantities.keys()].sort();
       const placeholders = ids.map(() => "?").join(",");
       const [products] = await connection.execute(
-        `SELECT id, name, sku, unit, price, wholesale_price, wholesale_min, stock_qty FROM products
-         WHERE id IN (${placeholders}) AND published = 1 AND archived = 0 AND deleted_at IS NULL
+        `SELECT id, name, price, wholesale_price, wholesale_min, stock_qty
+         FROM products
+         WHERE id IN (${placeholders}) AND deleted_at IS NULL
          ORDER BY id FOR UPDATE`,
         ids
       );
-      if (products.length !== ids.length) {
-        await connection.rollback();
-        return res.status(409).json({message: "Satu atau beberapa produk sudah tidak tersedia."});
+      if (!Array.isArray(products) || products.length !== ids.length) {
+        throw httpError(409, "Satu atau beberapa produk sudah tidak tersedia.");
       }
       let total = 0;
       const orderItems = products.map(product => {
-        const quantity = quantities.get(product.id);
-        if (quantity > Number(product.stock_qty)) {
-          throw Object.assign(new Error(`Stok ${product.name} tidak mencukupi.`), {status: 409});
+        const qty = quantities.get(product.id);
+        const stockQty = Number(product.stock_qty);
+        if (Number.isFinite(stockQty) && qty > stockQty) {
+          throw httpError(409, `Stok ${product.name} tidak mencukupi.`);
         }
-        const unitPrice = product.wholesale_price != null
-          && quantity >= Number(product.wholesale_min)
+        const price = product.wholesale_price != null && qty >= Number(product.wholesale_min)
           ? Number(product.wholesale_price)
           : Number(product.price);
-        const lineTotal = unitPrice * quantity;
-        if (!Number.isSafeInteger(lineTotal) || !Number.isSafeInteger(total + lineTotal)) {
-          throw Object.assign(new Error("Total pesanan melampaui batas yang dapat diproses."), {status: 400});
+        const subtotal = price * qty;
+        if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(total + subtotal)) {
+          throw httpError(400, "Total pesanan melampaui batas yang dapat diproses.");
         }
-        total += lineTotal;
-        return {product, quantity, unitPrice, lineTotal};
+        total += subtotal;
+        return {
+          productId: product.id,
+          productName: product.name,
+          price,
+          qty,
+          subtotal
+        };
       });
+
       const orderId = randomUUID();
-      await connection.execute(
-        "INSERT INTO orders (id, customer_name, delivery_address, notes, total_amount) VALUES (?, ?, ?, ?, ?)",
-        [orderId, name, address, notes || null, total]
-      );
+      const orderCode = await insertPendingOrderRow(connection, {
+        id: orderId,
+        customerName: name,
+        customerPhone: phone,
+        notes: notes || null,
+        totalAmount: total
+      });
       for (const item of orderItems) {
         await connection.execute(
           `INSERT INTO order_items
-            (order_id, product_id, product_name, sku, unit, unit_price, quantity, line_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [orderId, item.product.id, item.product.name, item.product.sku, item.product.unit,
-            item.unitPrice, item.quantity, item.lineTotal]
+            (order_id, product_id, product_name, price, qty, subtotal)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [orderId, item.productId, item.productName, item.price, item.qty, item.subtotal]
         );
       }
+      // Stok sengaja tidak diubah di tahap ini. Stok baru dikurangi setelah
+      // admin mengonfirmasi pesanan lewat POST /api/orders/:id/confirm.
       await connection.commit();
-      res.status(201).json({
-        data: {
-          id: orderId,
-          status: "pending_confirmation",
-          total,
-          items: orderItems.map(({product, quantity, unitPrice, lineTotal}) => ({
-            productId: product.id,
-            name: product.name,
-            unit: product.unit,
-            quantity,
-            unitPrice,
-            lineTotal
-          }))
-        }
-      });
+
+      const order = {
+        id: orderId,
+        order_code: orderCode,
+        customer_name: name,
+        customer_phone: phone,
+        notes: notes || "",
+        status: "pending",
+        total_amount: total,
+        created_at: new Date().toISOString(),
+        confirmed_at: null,
+        items: orderItems.map(item => ({
+          order_id: orderId,
+          product_id: item.productId,
+          product_name: item.productName,
+          price: item.price,
+          qty: item.qty,
+          subtotal: item.subtotal
+        }))
+      };
+      if (legacy) {
+        // Bentuk respons lama dipertahankan untuk halaman checkout yang sudah ada.
+        return res.status(201).json({
+          data: {
+            id: orderId,
+            order_code: orderCode,
+            status: "pending_confirmation",
+            total,
+            items: orderItems.map(item => ({
+              productId: item.productId,
+              name: item.productName,
+              quantity: item.qty,
+              unitPrice: item.price,
+              lineTotal: item.subtotal
+            }))
+          }
+        });
+      }
+      res.status(201).json({data: order, order_code: orderCode});
     } catch (error) {
-      if (connection) await connection.rollback();
-      if (error.status) return res.status(error.status).json({message: error.message});
+      if (connection) {
+        try { await connection.rollback(); } catch { /* transaksi mungkin sudah berakhir */ }
+      }
+      if (error.status) return res.status(error.status).json({message: error.message, error: error.message});
       next(error);
     } finally {
       if (connection) connection.release();
+    }
+  };
+
+  app.post("/api/orders", checkoutLimiter, (req, res, next) => createOrderHandler(req, res, next));
+  // Alias lama; tetap memakai alur baru (pending, stok belum dikurangi).
+  app.post("/api/orders/checkout-intent", checkoutLimiter, (req, res, next) => createOrderHandler(req, res, next, {legacy: true}));
+  app.post("/api/checkout", checkoutLimiter, (req, res, next) => createOrderHandler(req, res, next, {legacy: true}));
+
+  // Daftar pesanan untuk admin, lengkap dengan item. Filter ?status= dan
+  // pencarian kode/nama pelanggan (?search= atau ?q=).
+  app.get("/api/orders", requireAdmin, async (req, res, next) => {
+    const status = String(req.query.status || "").trim();
+    if (status && !ORDER_STATUSES.has(status)) {
+      return res.status(400).json({message: "Status pesanan tidak valid."});
+    }
+    const conditions = [];
+    const values = [];
+    if (status) {
+      conditions.push("status = ?");
+      values.push(status);
+    }
+    const search = String(req.query.search ?? req.query.q ?? "").trim().slice(0, 100);
+    if (search) {
+      conditions.push("(order_code LIKE ? OR customer_name LIKE ?)");
+      const term = `%${search}%`;
+      values.push(term, term);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    try {
+      const [orderRows] = await pool.execute(
+        `SELECT * FROM orders ${where} ORDER BY created_at DESC, id DESC`,
+        values
+      );
+      const orders = Array.isArray(orderRows) ? orderRows : [];
+      let itemRows = [];
+      if (orders.length) {
+        const ids = orders.map(order => order.id);
+        const placeholders = ids.map(() => "?").join(",");
+        const [rows] = await pool.execute(
+          `SELECT * FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id ASC`,
+          ids
+        );
+        itemRows = rows;
+      }
+      const itemsByOrder = new Map();
+      for (const item of itemRows) {
+        const key = String(item.order_id);
+        if (!itemsByOrder.has(key)) itemsByOrder.set(key, []);
+        itemsByOrder.get(key).push(item);
+      }
+      res.json({
+        data: orders.map(order => orderView(order, itemsByOrder.get(String(order.id)) || [])),
+        total: orders.length
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Konfirmasi deal final oleh admin. Semua perubahan (ganti item, kurangi
+  // stok, tandai selesai) dilakukan dalam satu transaksi MySQL.
+  app.post("/api/orders/:id/confirm", requireAdmin, async (req, res, next) => {
+    const orderId = String(req.params.id);
+    const rawItems = Array.isArray(req.body) ? req.body : req.body?.items;
+    let finalItems;
+    try {
+      finalItems = parseConfirmItems(rawItems);
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({message: error.message, error: error.message});
+      return next(error);
+    }
+
+    let connection;
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+
+      const [orderRows] = await connection.execute(
+        "SELECT * FROM orders WHERE id = ? LIMIT 1 FOR UPDATE",
+        [orderId]
+      );
+      const order = Array.isArray(orderRows) ? orderRows[0] : null;
+      if (!order) throw httpError(404, "Pesanan tidak ditemukan.");
+      if (order.status !== "pending") {
+        throw httpError(409, "Pesanan sudah dikonfirmasi atau dibatalkan.");
+      }
+
+      const productIds = [...new Set(finalItems.map(item => item.productId))];
+      const placeholders = productIds.map(() => "?").join(",");
+      const [products] = await connection.execute(
+        `SELECT id, name, price, stock_qty FROM products
+         WHERE id IN (${placeholders}) FOR UPDATE`,
+        productIds
+      );
+      const productMap = new Map(
+        (Array.isArray(products) ? products : []).map(product => [String(product.id), product])
+      );
+      for (const item of finalItems) {
+        const product = productMap.get(item.productId);
+        if (!product) throw httpError(404, "Satu atau beberapa produk tidak ditemukan.");
+        if (!item.productName) item.productName = product.name;
+        if (item.price === null) item.price = Number(product.price);
+        item.subtotal = item.price * item.qty;
+        if (!Number.isSafeInteger(item.subtotal)) {
+          throw httpError(400, "Subtotal item pesanan tidak valid.");
+        }
+      }
+      let total = 0;
+      for (const item of finalItems) {
+        total += item.subtotal;
+        if (!Number.isSafeInteger(total)) {
+          throw httpError(400, "Total pesanan melampaui batas yang dapat diproses.");
+        }
+      }
+
+      // 1) Ganti seluruh isi order_items dengan daftar item final dari admin.
+      await connection.execute("DELETE FROM order_items WHERE order_id = ?", [orderId]);
+      for (const item of finalItems) {
+        await connection.execute(
+          `INSERT INTO order_items
+            (order_id, product_id, product_name, price, qty, subtotal)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [orderId, item.productId, item.productName, item.price, item.qty, item.subtotal]
+        );
+      }
+
+      // 2) Kurangi stok produk final. Jika ada produk yang sama di beberapa
+      // baris, jumlahkan qty-nya agar pengurangan stok tidak dobel.
+      const stockByProduct = new Map();
+      for (const item of finalItems) {
+        stockByProduct.set(item.productId, (stockByProduct.get(item.productId) || 0) + item.qty);
+      }
+      for (const [productId, qty] of stockByProduct) {
+        // stock_qty bertipe UNSIGNED; cast ke SIGNED agar pengurangan tidak
+        // overflow saat qty > stok, lalu GREATEST menahan hasil minimum 0.
+        await connection.execute(
+          "UPDATE products SET stock_qty = GREATEST(0, CAST(stock_qty AS SIGNED) - ?) WHERE id = ?",
+          [qty, productId]
+        );
+      }
+      // Status stok di dashboard (inStock/stockStatus) diturunkan dari stock_qty
+      // melalui productView(), jadi stock_qty = 0 otomatis menjadi "Stok Habis".
+
+      // 3) Tandai pesanan selesai dengan total terbaru.
+      await connection.execute(
+        "UPDATE orders SET status = 'completed', total_amount = ?, confirmed_at = NOW() WHERE id = ?",
+        [total, orderId]
+      );
+      await connection.commit();
+
+      const savedItems = finalItems.map((item, index) => ({
+        id: index + 1,
+        order_id: orderId,
+        product_id: item.productId,
+        product_name: item.productName,
+        price: item.price,
+        qty: item.qty,
+        subtotal: item.subtotal
+      }));
+      res.json({
+        message: "Pesanan berhasil dikonfirmasi.",
+        data: orderView({
+          ...order,
+          status: "completed",
+          total_amount: total,
+          confirmed_at: new Date().toISOString()
+        }, savedItems)
+      });
+    } catch (error) {
+      if (connection) {
+        try { await connection.rollback(); } catch { /* transaksi mungkin sudah berakhir */ }
+      }
+      if (error.status) return res.status(error.status).json({message: error.message, error: error.message});
+      next(error);
+    } finally {
+      if (connection) connection.release();
+    }
+  });
+
+  // Batalkan pesanan tanpa menyentuh stok products.
+  app.patch("/api/orders/:id/cancel", requireAdmin, async (req, res, next) => {
+    const orderId = String(req.params.id);
+    try {
+      const [rows] = await pool.execute("SELECT id FROM orders WHERE id = ? LIMIT 1", [orderId]);
+      if (!rows.length) return res.status(404).json({message: "Pesanan tidak ditemukan."});
+      await pool.execute("UPDATE orders SET status = 'cancelled' WHERE id = ?", [orderId]);
+      res.json({
+        message: "Pesanan dibatalkan.",
+        data: {id: orderId, status: "cancelled"}
+      });
+    } catch (error) {
+      next(error);
     }
   });
 
@@ -858,6 +1192,10 @@ function createApp({pool, sessionStore, env = process.env}) {
   app.get("/dashboard/dashboard.html", (req, res) => {
     if (req.session.user?.role !== "admin") return res.redirect("/login/login.html");
     res.sendFile(path.join(FRONTEND_ROOT, "dashboard", "dashboard.html"));
+  });
+  app.get("/dashboard/konfirmasi-pesanan.html", (req, res) => {
+    if (req.session.user?.role !== "admin") return res.redirect("/login/login.html");
+    res.sendFile(path.join(FRONTEND_ROOT, "dashboard", "konfirmasi-pesanan.html"));
   });
   // Sajikan folder uploads dan halaman.awal sebagai file statis
   app.use("/uploads", express.static(UPLOADS_ROOT, {index: false}));

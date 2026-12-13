@@ -1,0 +1,228 @@
+const assert = require("node:assert/strict");
+const {test} = require("node:test");
+const bcrypt = require("bcryptjs");
+const session = require("express-session");
+const {createApp} = require("./app");
+
+const adminPassword = "test-password-only-for-tests";
+let adminRow;
+
+function makePool({products = [], orders = [], items = []} = {}) {
+  const calls = [];
+  const savedOrders = [];
+  const savedItems = [];
+  const stockUpdates = [];
+  const orderUpdates = [];
+  const itemDeletes = [];
+
+  const connection = {
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async execute(sql, params = []) {
+      calls.push({sql, params, via: "connection"});
+      if (sql.includes("FROM products") && sql.includes("FOR UPDATE")) {
+        return [products.filter(product => params.includes(product.id)), []];
+      }
+      if (sql.startsWith("INSERT INTO orders")) {
+        savedOrders.push(params);
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("INSERT INTO order_items")) {
+        savedItems.push(params);
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("DELETE FROM order_items")) {
+        itemDeletes.push(params);
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("UPDATE products")) {
+        stockUpdates.push(params);
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("UPDATE orders")) {
+        orderUpdates.push({sql, params});
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("SELECT * FROM orders WHERE id = ?")) {
+        return [orders.filter(order => order.id === params[0]), []];
+      }
+      return [[], []];
+    }
+  };
+
+  return {
+    calls,
+    savedOrders,
+    savedItems,
+    stockUpdates,
+    orderUpdates,
+    itemDeletes,
+    async getConnection() {
+      return connection;
+    },
+    async execute(sql, params = []) {
+      calls.push({sql, params, via: "pool"});
+      if (sql.includes("FROM admins")) return [[adminRow], []];
+      if (sql.startsWith("UPDATE orders SET status = 'cancelled'")) {
+        orderUpdates.push({sql, params});
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("SELECT id FROM orders WHERE id = ?")) {
+        return [orders.filter(order => order.id === params[0]).map(order => ({id: order.id})), []];
+      }
+      if (sql.startsWith("SELECT * FROM orders")) {
+        if (sql.includes("WHERE id = ?")) return [orders.filter(order => order.id === params[0]), []];
+        return [orders, []];
+      }
+      if (sql.startsWith("SELECT * FROM order_items")) return [items, []];
+      return [[], []];
+    }
+  };
+}
+
+async function startApp(pool) {
+  const app = createApp({
+    pool,
+    sessionStore: new session.MemoryStore(),
+    env: {SESSION_SECRET: "test-session-secret-with-more-than-32-characters"}
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  return {server, base: `http://127.0.0.1:${server.address().port}`};
+}
+
+async function login(base) {
+  adminRow = adminRow || {
+    id: 7,
+    username: "test-admin",
+    password_hash: await bcrypt.hash(adminPassword, 4),
+    display_name: "Test Admin",
+    role: "admin"
+  };
+  const response = await fetch(`${base}/api/admin/login`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({username: "test-admin", password: adminPassword})
+  });
+  assert.equal(response.status, 200);
+  return {cookie: response.headers.get("set-cookie").split(";")[0]};
+}
+
+const product = {id: "prod-1", name: "Semen Test", price: 1000, stock_qty: 10};
+const pendingOrder = {
+  id: "order-1",
+  order_code: "CJ-1234",
+  customer_name: "Budi",
+  customer_phone: "08123456789",
+  notes: null,
+  status: "pending",
+  total_amount: 3000,
+  created_at: "2026-12-13T00:00:00.000Z",
+  confirmed_at: null
+};
+
+test("POST /api/orders creates a pending CJ-XXXX order without reducing stock", async t => {
+  const pool = makePool({products: [product], orders: []});
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+
+  const response = await fetch(`${base}/api/orders`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      customer_name: "Budi",
+      customer_phone: "08123456789",
+      notes: "Antar sore",
+      items: [{productId: "prod-1", qty: 3}]
+    })
+  });
+  assert.equal(response.status, 201);
+  const payload = await response.json();
+  assert.match(payload.data.order_code, /^CJ-\d{4}$/);
+  assert.equal(payload.data.status, "pending");
+  assert.equal(payload.data.total_amount, 3000);
+  assert.equal(payload.data.items[0].product_name, "Semen Test");
+  assert.equal(payload.data.items[0].subtotal, 3000);
+  assert.equal(pool.savedOrders.length, 1);
+  assert.equal(pool.savedOrders[0][5], "pending");
+  assert.equal(pool.savedItems.length, 1);
+  assert.deepEqual(pool.stockUpdates, []);
+  assert.ok(!pool.calls.some(call => call.sql.startsWith("UPDATE products")));
+});
+
+test("GET /api/orders requires admin and supports status/search filters", async t => {
+  const item = {
+    id: 1, order_id: "order-1", product_id: "prod-1", product_name: "Semen Test",
+    price: 1000, qty: 3, subtotal: 3000
+  };
+  const pool = makePool({products: [product], orders: [pendingOrder], items: [item]});
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+
+  const denied = await fetch(`${base}/api/orders`);
+  assert.equal(denied.status, 401);
+
+  const {cookie} = await login(base);
+  const response = await fetch(`${base}/api/orders?status=pending&search=CJ-12`, {headers: {Cookie: cookie}});
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.total, 1);
+  assert.equal(payload.data[0].order_code, "CJ-1234");
+  assert.equal(payload.data[0].items[0].qty, 3);
+  assert.equal(payload.data[0].items[0].subtotal, 3000);
+  assert.ok(pool.calls.some(call => call.sql.includes("status = ?") && call.sql.includes("order_code LIKE ?")));
+});
+
+test("POST /api/orders/:id/confirm replaces items, reduces stock, and completes the order", async t => {
+  const pool = makePool({products: [product], orders: [{...pendingOrder}], items: []});
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+
+  const response = await fetch(`${base}/api/orders/order-1/confirm`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", Cookie: cookie},
+    body: JSON.stringify({
+      items: [{product_id: "prod-1", qty: 4}]
+    })
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.data.status, "completed");
+  assert.equal(payload.data.total_amount, 4000);
+  assert.equal(payload.data.items[0].price, 1000);
+  assert.equal(payload.data.items[0].subtotal, 4000);
+
+  assert.equal(pool.itemDeletes.length, 1);
+  assert.deepEqual(pool.itemDeletes[0], ["order-1"]);
+  // Params item: [order_id, product_id, product_name, price, qty, subtotal].
+  assert.deepEqual(pool.savedItems[0], ["order-1", "prod-1", "Semen Test", 1000, 4, 4000]);
+  assert.deepEqual(pool.stockUpdates[0], [4, "prod-1"]);
+  assert.ok(pool.orderUpdates.some(call =>
+    call.sql.includes("status = 'completed'")
+    && call.sql.includes("confirmed_at = NOW()")
+    && call.params[0] === 4000
+  ));
+});
+
+test("PATCH /api/orders/:id/cancel changes only the order status", async t => {
+  const pool = makePool({products: [product], orders: [{...pendingOrder}]});
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+
+  const response = await fetch(`${base}/api/orders/order-1/cancel`, {
+    method: "PATCH",
+    headers: {Cookie: cookie}
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.data.status, "cancelled");
+  assert.ok(pool.orderUpdates.some(call =>
+    call.sql === "UPDATE orders SET status = 'cancelled' WHERE id = ?"
+    && call.params[0] === "order-1"
+  ));
+  assert.deepEqual(pool.stockUpdates, []);
+});

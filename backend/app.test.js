@@ -35,6 +35,7 @@ function fakePool() {
 function checkoutPool() {
   const savedOrders = [];
   const savedItems = [];
+  const stockUpdates = [];
   const product = {
     id: "11111111-1111-4111-8111-111111111111",
     name: "Semen Test",
@@ -48,6 +49,7 @@ function checkoutPool() {
   return {
     savedOrders,
     savedItems,
+    stockUpdates,
     async getConnection() {
       return {
         async beginTransaction() {},
@@ -64,6 +66,10 @@ function checkoutPool() {
           }
           if (sql.startsWith("INSERT INTO order_items")) {
             savedItems.push(params);
+            return [{affectedRows: 1}, []];
+          }
+          if (sql.startsWith("UPDATE products")) {
+            stockUpdates.push(params);
             return [{affectedRows: 1}, []];
           }
           return [[], []];
@@ -120,6 +126,10 @@ test("public catalog reads use the public API and admin data requires a session"
   const privateDashboard = await fetch(`${baseUrl}/dashboard/dashboard.html`, {redirect: "manual"});
   assert.equal(privateDashboard.status, 302);
   assert.equal(privateDashboard.headers.get("location"), "/login/login.html");
+
+  const privateOrders = await fetch(`${baseUrl}/dashboard/konfirmasi-pesanan.html`, {redirect: "manual"});
+  assert.equal(privateOrders.status, 302);
+  assert.equal(privateOrders.headers.get("location"), "/login/login.html");
 });
 
 test("admin login creates a session used to protect dashboard and product APIs", async () => {
@@ -142,6 +152,10 @@ test("admin login creates a session used to protect dashboard and product APIs",
   const dashboard = await fetch(`${baseUrl}/dashboard/dashboard.html`, {headers: {Cookie: cookie}});
   assert.equal(dashboard.status, 200);
   assert.match(await dashboard.text(), /Kelola Data &amp; Stok Produk/);
+
+  const ordersPage = await fetch(`${baseUrl}/dashboard/konfirmasi-pesanan.html`, {headers: {Cookie: cookie}});
+  assert.equal(ordersPage.status, 200);
+  assert.match(await ordersPage.text(), /Konfirmasi Pesanan/);
 
   const products = await fetch(`${baseUrl}/api/admin/products?page=1`, {headers: {Cookie: cookie}});
   assert.equal(products.status, 200);
@@ -424,7 +438,7 @@ test("rejects marking more than 4 products as featured (max 4 unggulan)", async 
   assert.equal((await patch.json()).message, MSG);
 });
 
-test("checkout stores a pending order using current stock and wholesale price", async t => {
+test("checkout stores a pending order without reducing stock and uses the wholesale price", async t => {
   const pool = checkoutPool();
   const app = createApp({
     pool,
@@ -452,7 +466,11 @@ test("checkout stores a pending order using current stock and wholesale price", 
   assert.equal(result.data.total, 8000);
   assert.equal(result.data.items[0].unitPrice, 800);
   assert.equal(pool.savedOrders[0][4], 8000);
-  assert.equal(pool.savedItems[0][5], 800);
+  // Params item: [order_id, product_id, product_name, price, qty, subtotal].
+  assert.equal(pool.savedItems[0][3], 800);
+  assert.equal(pool.savedItems[0][5], 8000);
+  // Stok belum boleh berubah saat checkout (baru dikurangi saat konfirmasi admin).
+  assert.equal(pool.stockUpdates.length, 0);
 
   const outOfStock = await fetch(url, {
     method: "POST",

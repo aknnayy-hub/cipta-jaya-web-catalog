@@ -32,14 +32,16 @@ terbit sebelum admin mengisinya dan mencentang status publikasi. Kelola SKU,
 kategori, harga, harga grosir, satuan, stok, gambar, dan deskripsi di dashboard.
 Galeri, manfaat, dan spesifikasi produk tersedia melalui API/database; input
 dashboard saat ini mengelola field katalog dasar. Cart tetap dibagi melalui
-`localStorage` (`cipta-jaya-cart`), sedangkan server tidak mempercayai harga
+`localStorage` (`cj_cart_items`), sedangkan server tidak mempercayai harga
 atau stok dari browser saat checkout.
 
-Checkout membuat pesanan berstatus `pending_confirmation`; backend menghitung
-ulang harga (termasuk harga grosir), memeriksa stok dan menyimpan snapshot item
-sebelum halaman membuka WhatsApp dengan referensi pesanan. Ini bukan pembayaran
-atau konfirmasi pesanan otomatis; stok belum dikurangi dan admin tetap
-mengonfirmasi ketersediaan serta ongkir melalui WhatsApp.
+Checkout membuat pesanan berstatus `pending` dengan kode unik `CJ-XXXX`;
+backend menghitung ulang harga (termasuk harga grosir), memeriksa stok, dan
+menyimpan snapshot item sebelum halaman membuka WhatsApp dengan referensi
+pesanan. Stok belum dikurangi pada tahap ini. Admin mengonfirmasi item final
+lewat dashboard: isi `order_items` diganti dengan daftar terbaru, stok produk
+dikurangi, total dihitung ulang, dan pesanan menjadi `completed`. Pembatalan
+hanya mengubah status menjadi `cancelled` tanpa menyentuh stok.
 
 Untuk preview desain tanpa server, buka berkas HTML langsung. Data contoh yang
 sudah tertanam hanya aktif pada mode preview lokal; saat diakses melalui server,
@@ -55,7 +57,16 @@ yang sesuai.
 - `GET /api/admin/products?page=1&status=all&search=`
 - `POST /api/admin/products`, `PUT /api/admin/products/:id`,
   `PATCH /api/admin/products/:id`
-- `POST /api/orders/checkout-intent`
+- `POST /api/orders` (checkout pelanggan; status `pending`, stok belum dikurangi)
+- `GET /api/orders?status=&search=` (admin; daftar pesanan + item)
+- `POST /api/orders/:id/confirm` (admin; item final, kurangi stok, status `completed`)
+- `PATCH /api/orders/:id/cancel` (admin; status `cancelled`, stok tidak berubah)
+- `POST /api/orders/checkout-intent` (alias lama untuk `POST /api/orders`)
+
+Dashboard admin tersedia di `/dashboard/dashboard.html` (Kelola Produk) dan
+`/dashboard/konfirmasi-pesanan.html` (Konfirmasi Pesanan: edit item final,
+live search produk, potong stok, atau batalkan pesanan). Keduanya memerlukan
+sesi admin.
 
 Semua endpoint pengelolaan produk memerlukan sesi admin. Cookie sesi `HttpOnly`,
 `SameSite=Lax`, tersimpan di MySQL; login dan checkout memiliki rate limit.

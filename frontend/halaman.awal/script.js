@@ -8,7 +8,8 @@ const DEFAULT_API_BASE = ["http://127.0.0.1:3000", "http://localhost:3000"].incl
 const API_BASE = (window.CIPTA_API_BASE || DEFAULT_API_BASE).replace(/\/$/, "");
 const API_ENABLED = window.CIPTA_API_ENABLED ?? true;
 const PRODUCT_ENDPOINT = `${API_BASE}/api/products`;
-const CART_STORAGE_KEY = "cipta-jaya-cart";
+// Kunci & struktur keranjang disamakan dengan halaman Katalog / Keranjang.
+const CART_STORAGE_KEY = "cj_cart_items";
 const categoryAliases = {
   "Semen & Pasir": ["semen", "mortar", "pasir"],
   "Besi & Baja": ["besi", "baja", "tulangan"],
@@ -212,8 +213,10 @@ function loadCart() {
     const entries = JSON.parse(stored);
     if (!Array.isArray(entries)) throw new Error("Format keranjang tidak valid.");
     for (const entry of entries) {
-      const product = entry?.product;
-      const quantity = Number(entry?.quantity);
+      // Dukung dua bentuk: {product,quantity} (lama) & flat {id,name,price,unit,image,qty} (katalog/keranjang).
+      const source = entry?.product || entry;
+      const product = source || {};
+      const quantity = Number(entry?.qty ?? entry?.quantity ?? source?.qty);
       if (product?.id == null || !product.name || !Number.isFinite(Number(product.price))
           || !Number.isInteger(quantity) || quantity < 1) {
         throw new Error("Isi keranjang tidak valid.");
@@ -229,7 +232,22 @@ function loadCart() {
 
 function persistCart() {
   try {
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartProducts()));
+    // Struktur flat yang sama dengan Katalog/Keranjang: {id,name,category,price,basePrice,unit,image,inStock,qty,sku,wholesalePrice,wholesaleMin}.
+    const serializable = cartProducts().map(({product, quantity}) => ({
+      id: product.id,
+      name: product.name,
+      category: product.category || "",
+      price: Number(product.price) || 0,
+      basePrice: Number(product.basePrice ?? product.price) || 0,
+      unit: product.unit || "pcs",
+      image: product.image || "",
+      inStock: product.inStock !== false,
+      qty: quantity,
+      sku: product.sku || "",
+      wholesalePrice: product.wholesalePrice ?? null,
+      wholesaleMin: product.wholesaleMin ?? null
+    }));
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(serializable));
   } catch (error) {
     console.error("Keranjang tidak dapat disimpan:", error);
     toast("Perubahan keranjang tidak dapat disimpan di browser ini.");
@@ -420,26 +438,53 @@ for (const link of [document.querySelector("#headerWhatsapp"), document.querySel
   if (url) link.href = url;
 }
 
-document.querySelector("#checkoutWhatsapp").addEventListener("click", event => {
+document.querySelector("#checkoutWhatsapp").addEventListener("click", async event => {
+  event.preventDefault();
   const items = cartProducts();
   if (!items.length) {
-    event.preventDefault();
+    toast("Keranjang masih kosong. Silakan pilih material terlebih dahulu.");
     return;
   }
-  const message = [
-    "Halo Cipta Jaya, saya ingin memesan:",
-    ...items.map(({product, quantity}) => `- ${product.name} (${quantity} ${product.unit || "pcs"}) — ${formatPrice(Number(product.price) * quantity)}`),
-    `Total: ${formatPrice(cartTotal())}`
-  ].join("\n");
-  const url = whatsappUrl(message);
-  if (!url) {
-    event.preventDefault();
-    toast("Toko belum mengatur nomor WhatsApp untuk pemesanan online.");
+  const checkout = event.currentTarget;
+  if (checkout.getAttribute("aria-busy") === "true") return;
+  checkout.setAttribute("aria-busy", "true");
+  try {
+    // Buat pesanan pending di backend -> dapat order_code (CJ-XXXX).
+    // Stok belum dikurangi; admin mengonfirmasi lewat dashboard.
+    const order = await window.CIPTACheckout.createOrder({
+      customerName: window.CIPTACheckout.customerName(),
+      items: items.map(({product, quantity}) => ({
+        product_id: product.id,
+        qty: quantity,
+        price: Number(product.price) || 0
+      }))
+    });
+    const message = window.CIPTACheckout.buildMessage({
+      orderCode: order.order_code,
+      items: items.map(({product, quantity}) => ({
+        name: product.name,
+        qty: quantity,
+        unit: product.unit,
+        price: Number(product.price) || 0
+      })),
+      total: cartTotal()
+    });
+    window.CIPTACheckout.openWhatsApp(message);
+  } catch (error) {
+    toast(error.message || "Checkout gagal. Keranjang tidak diubah.");
     return;
+  } finally {
+    checkout.removeAttribute("aria-busy");
   }
-  event.currentTarget.href = url;
-  event.currentTarget.target = "_blank";
-  event.currentTarget.rel = "noopener noreferrer";
+  // Hanya kosongkan keranjang setelah pesanan tersimpan & WhatsApp dibuka.
+  cart.clear();
+  try {
+    localStorage.removeItem(CART_STORAGE_KEY);
+  } catch (error) {
+    console.error("Keranjang tidak dapat dikosongkan:", error);
+  }
+  renderCart();
+  cartDialog.close();
 });
 
 loadCart();

@@ -41,7 +41,7 @@ function removeItem(index) {
   showToast("Produk dihapus dari keranjang");
 }
 
-function buildRecapMessage() {
+function buildRecapMessage(orderCode = "") {
   const cart = getCart();
   const name = document.getElementById("customerName").value.trim();
   const address = document.getElementById("customerAddress").value.trim();
@@ -55,6 +55,9 @@ function buildRecapMessage() {
   });
 
   return [
+    // Kode pesanan selalu di baris paling atas pesan WhatsApp.
+    orderCode ? `Kode Pesanan: ${orderCode}` : null,
+    orderCode ? "" : null,
     "Halo Admin Cipta Jaya, saya ingin memesan material berikut:",
     "",
     ...lines,
@@ -63,7 +66,7 @@ function buildRecapMessage() {
     `Nama Pemesan: ${name}`,
     `Alamat Kirim: ${address}`,
     notes ? `Catatan: ${notes}` : null
-  ].filter(Boolean).join("\n");
+  ].filter(line => line !== null).join("\n");
 }
 
 function renderCart() {
@@ -165,10 +168,48 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("confirmNo")?.addEventListener("click", () => dialog.close());
 
-  document.getElementById("confirmYes")?.addEventListener("click", () => {
-    const text = encodeURIComponent(buildRecapMessage());
+  document.getElementById("confirmYes")?.addEventListener("click", async () => {
+    const cart = getCart();
+    if (!cart.length) {
+      dialog.close();
+      renderCart();
+      return;
+    }
+    const button = document.getElementById("confirmYes");
+    if (button) button.disabled = true;
+    let order;
+    try {
+      // Simpan pesanan pending ke backend -> dapat order_code (CJ-XXXX).
+      // Stok belum dikurangi; admin mengonfirmasi pesanan lewat dashboard.
+      const address = (document.getElementById("customerAddress")?.value || "").trim();
+      const notes = [
+        (document.getElementById("customerNotes")?.value || "").trim(),
+        address ? `Alamat kirim: ${address}` : ""
+      ].filter(Boolean).join(" | ");
+      const customerName = (document.getElementById("customerName")?.value || "").trim() || "Pelanggan";
+      window.CIPTACheckout.rememberCustomerName(customerName);
+      order = await window.CIPTACheckout.createOrder({
+        customerName,
+        notes,
+        items: cart.map(item => ({
+          product_id: item.id,
+          qty: Number(item.qty) || 1,
+          price: Number(item.price) || 0
+        }))
+      });
+    } catch (error) {
+      showToast(error.message || "Checkout gagal. Keranjang tidak diubah.");
+      if (button) button.disabled = false;
+      return;
+    }
+    const waNumber = window.CIPTACheckout?.whatsappNumber?.() || WA_NUMBER;
+    const text = encodeURIComponent(buildRecapMessage(order.order_code));
     dialog.close();
-    window.open(`https://wa.me/${WA_NUMBER}?text=${text}`, "_blank", "noopener,noreferrer");
+    // Kosongkan keranjang hanya setelah pesanan tersimpan & kode didapat.
+    localStorage.removeItem(CART_KEY);
+    renderCart();
+    window.open(`https://wa.me/${waNumber}?text=${text}`, "_blank", "noopener,noreferrer");
+    if (button) button.disabled = false;
   });
 
   document.getElementById("menuButton")?.addEventListener("click", () => {

@@ -50,17 +50,20 @@ CREATE TABLE IF NOT EXISTS products (
   FULLTEXT KEY ft_products_search (name, sku, category, description)
 ) ENGINE=InnoDB;
 
+-- Pesanan dibuat saat pelanggan checkout (status pending, stok belum dikurangi).
+-- Stok baru dikurangi saat admin mengonfirmasi pesanan (status completed).
 CREATE TABLE IF NOT EXISTS orders (
   id CHAR(36) NOT NULL,
+  order_code VARCHAR(10) NOT NULL,
   customer_name VARCHAR(100) NOT NULL,
-  delivery_address VARCHAR(500) NOT NULL,
-  notes VARCHAR(300) NULL,
-  total_amount BIGINT UNSIGNED NOT NULL,
-  status ENUM('pending_confirmation', 'confirmed', 'cancelled', 'fulfilled')
-    NOT NULL DEFAULT 'pending_confirmation',
+  customer_phone VARCHAR(30) NOT NULL DEFAULT '',
+  notes VARCHAR(500) NULL,
+  status ENUM('pending', 'completed', 'cancelled') NOT NULL DEFAULT 'pending',
+  total_amount BIGINT UNSIGNED NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  confirmed_at DATETIME NULL DEFAULT NULL,
   PRIMARY KEY (id),
+  UNIQUE KEY uq_orders_order_code (order_code),
   KEY idx_orders_status_created (status, created_at)
 ) ENGINE=InnoDB;
 
@@ -69,15 +72,13 @@ CREATE TABLE IF NOT EXISTS order_items (
   order_id CHAR(36) NOT NULL,
   product_id CHAR(36) NOT NULL,
   product_name VARCHAR(180) NOT NULL,
-  sku VARCHAR(80) NOT NULL,
-  unit VARCHAR(40) NOT NULL,
-  unit_price BIGINT UNSIGNED NOT NULL,
-  quantity INT UNSIGNED NOT NULL,
-  line_total BIGINT UNSIGNED NOT NULL,
+  price BIGINT UNSIGNED NOT NULL,
+  qty INT UNSIGNED NOT NULL,
+  subtotal BIGINT UNSIGNED NOT NULL,
   PRIMARY KEY (id),
   KEY idx_order_items_order (order_id),
   KEY idx_order_items_product (product_id),
-  CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders (id),
+  CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
   CONSTRAINT fk_order_items_product FOREIGN KEY (product_id) REFERENCES products (id)
 ) ENGINE=InnoDB;
 
@@ -88,3 +89,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   PRIMARY KEY (session_id),
   KEY idx_sessions_expires (expires)
 ) ENGINE=InnoDB;
+
+-- Catatan migrasi:
+-- CREATE TABLE IF NOT EXISTS tidak mengubah tabel yang sudah ada. Jika database
+-- lama masih memakai skema orders/order_items sebelumnya, backup data terlebih
+-- dahulu lalu hapus tabel order_items dan orders (urutan ini penting karena FK)
+-- sebelum mengimpor ulang skema ini.

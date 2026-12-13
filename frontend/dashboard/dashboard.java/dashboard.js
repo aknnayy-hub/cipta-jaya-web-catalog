@@ -425,5 +425,20 @@ async function loadAdminProfile() {
   }
 }
 
+// Badge jumlah pesanan pending pada menu "Konfirmasi Pesanan".
+async function loadPendingOrderBadge() {
+  const badge = document.querySelector("#pendingOrderBadge");
+  if (!badge || !API_ENABLED) return;
+  try {
+    const response = await fetch(`${API_BASE}/api/orders?status=pending`, {credentials:"include"});
+    if (!response.ok) return;
+    const payload = await response.json();
+    const total = Number(payload.total ?? (Array.isArray(payload.data) ? payload.data.length : 0)) || 0;
+    badge.textContent = String(total);
+    badge.hidden = total === 0;
+  } catch { /* badge bersifat opsional */ }
+}
+
 loadAdminProfile();
+loadPendingOrderBadge();
 loadProducts();

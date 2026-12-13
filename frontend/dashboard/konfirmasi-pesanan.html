@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8ff">
+  <title>Konfirmasi Pesanan | Cipta Jaya</title>
+  <link rel="stylesheet" href="dashboard.css/dashboard.css">
+  <script src="/config.js"></script>
+  <script src="dashboard.java/orders.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="dashboard.html" aria-label="Cipta Jaya Admin Portal">
+        <img src="../login/login&logo.assets/logo_cipta_jaya.png" alt="">
+        <span><b>CIPTA JAYA</b><small>Admin Portal</small></span>
+      </a>
+      <div class="staff"><div class="avatar avatar-staff">SG</div><span><b>Staff Gudang</b><small>Superadmin</small></span></div>
+      <nav class="side-nav" aria-label="Navigasi admin">
+        <a href="dashboard.html"><span>▤</span> Kelola Produk</a>
+        <a class="active" href="konfirmasi-pesanan.html"><span>▣</span> Konfirmasi Pesanan <b class="nav-badge" id="pendingOrderBadge" hidden>0</b></a>
+        <a href="../halaman.awal/index.html"><span>▤</span> Lihat Toko Publik</a>
+      </nav>
+      <a class="logout" href="../login/login.html" data-logout><span>⇥</span> Keluar Sistem</a>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="menu-button" id="menuButton" aria-label="Buka menu" aria-expanded="false">☰</button>
+        <label class="global-search"><span>⌕</span><input id="globalSearch" type="search" placeholder="Cari kode pesanan atau nama pelanggan..." aria-label="Cari pesanan"></label>
+        <div class="top-actions"><a href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer" class="whatsapp"><span>▤</span> CS WhatsApp</a><span class="top-divider"></span><div class="user"><div class="avatar">BP</div><span><b>Budi P.</b><small>Staf Toko</small></span></div><a class="exit" href="../login/login.html" data-logout>⇥ <span>Keluar</span></a></div>
+      </header>
+
+      <section class="content">
+        <div class="page-heading">
+          <div>
+            <div class="title-line"><h1>Konfirmasi Pesanan</h1><span class="store-pill"><i></i> Toko Cipta Jaya</span></div>
+            <p>Periksa pesanan WhatsApp, edit item final, lalu potong stok hanya setelah deal dikonfirmasi.</p>
+          </div>
+          <button class="primary-button" id="manualOrder" type="button"><span>＋</span> Catat Pesanan Manual WA</button>
+        </div>
+
+        <section class="stats order-stats" aria-label="Ringkasan pesanan">
+          <article class="stat-card"><div><small>MENUNGGU KONFIRMASI</small><strong id="pendingCount">0</strong><p>Perlu diproses admin</p></div><span class="stat-icon orange">◷</span></article>
+          <article class="stat-card"><div><small>SELESAI DIKONFIRMASI</small><strong class="green-text" id="completedCount">0</strong><p class="green">Stok sudah dipotong</p></div><span class="stat-icon green">✓</span></article>
+          <article class="stat-card"><div><small>DIBATALKAN</small><strong class="red-text" id="cancelledCount">0</strong><p class="red-text">Tidak mengubah stok</p></div><span class="stat-icon red">×</span></article>
+        </section>
+
+        <div class="toolbar">
+          <div class="filter-tabs" role="tablist" aria-label="Filter status pesanan">
+            <button class="filter-tab selected" data-status="all" type="button">Semua <span id="allOrderCount">(0)</span></button>
+            <button class="filter-tab" data-status="pending" type="button">Menunggu <span id="pendingTabCount">(0)</span></button>
+            <button class="filter-tab" data-status="completed" type="button">Selesai <span id="completedTabCount">(0)</span></button>
+            <button class="filter-tab" data-status="cancelled" type="button">Dibatalkan <span id="cancelledTabCount">(0)</span></button>
+          </div>
+          <label class="table-search"><span>⌕</span><input id="orderSearch" type="search" placeholder="Cari CJ-XXXX atau nama..." aria-label="Cari pesanan"></label>
+        </div>
+
+        <div class="table-card">
+          <div class="table-scroll orders-table-wrap">
+            <table class="orders-table">
+              <thead>
+                <tr><th>Kode Pesanan</th><th>Pelanggan</th><th>Tanggal</th><th>Item</th><th>Total</th><th>Status</th><th>Aksi</th></tr>
+              </thead>
+              <tbody id="orderRows"></tbody>
+            </table>
+            <div class="empty-state" id="emptyState" hidden>Pesanan tidak ditemukan.</div>
+          </div>
+          <footer class="table-footer"><span id="resultSummary">Memuat pesanan...</span></footer>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+
+  <dialog class="order-dialog" id="orderDialog" aria-labelledby="orderDialogTitle">
+    <form id="orderForm">
+      <div class="dialog-heading">
+        <div><h2 id="orderDialogTitle">Proses Pesanan</h2><p id="orderDialogSubtitle">Edit item final sebelum konfirmasi.</p></div>
+        <button type="button" class="close-dialog" id="closeOrderDialog" aria-label="Tutup">×</button>
+      </div>
+
+      <div class="order-customer-grid" id="orderCustomerInputs">
+        <label>Nama pelanggan<input id="orderCustomerName" maxlength="100" placeholder="Nama pelanggan / proyek"></label>
+        <label>No. WhatsApp<input id="orderCustomerPhone" maxlength="30" placeholder="08xxxxxxxxxx"></label>
+        <label class="order-notes-field">Catatan / alamat<input id="orderNotes" maxlength="500" placeholder="Alamat kirim atau catatan pesanan"></label>
+      </div>
+      <div class="order-customer-summary" id="orderCustomerSummary" hidden>
+        <div><small>PELANGGAN</small><b id="orderCustomerNameText">-</b></div>
+        <div><small>WHATSAPP</small><b id="orderCustomerPhoneText">-</b></div>
+        <div><small>CATATAN</small><p id="orderNotesText">-</p></div>
+      </div>
+
+      <section class="order-items-section">
+        <div class="order-section-heading"><h3>Item Pesanan</h3><span id="orderItemCount">0 item</span></div>
+        <div class="order-items-wrap">
+          <table class="order-items-table">
+            <thead><tr><th>Produk</th><th>Harga</th><th>Qty</th><th>Subtotal</th><th>Stok</th><th></th></tr></thead>
+            <tbody id="orderItemRows"></tbody>
+          </table>
+          <p class="order-items-empty" id="orderItemsEmpty">Belum ada item. Tambahkan produk di bawah.</p>
+        </div>
+        <div class="order-total-row"><span>Total Harga</span><strong id="orderTotal">Rp 0</strong></div>
+      </section>
+
+      <section class="order-product-search" id="orderProductSearchSection">
+        <label for="productSearchInput">Tambah Produk Lain (live search)</label>
+        <input id="productSearchInput" type="search" placeholder="Cari nama produk atau SKU..." autocomplete="off" aria-controls="productSearchResults" aria-expanded="false">
+        <div class="product-search-results" id="productSearchResults" hidden></div>
+      </section>
+
+      <div class="form-error" id="orderFormError" role="alert" hidden></div>
+
+      <div class="dialog-actions order-dialog-actions">
+        <button type="button" class="danger-button" id="cancelOrderButton" hidden>Batalkan Pesanan</button>
+        <span class="order-action-spacer"></span>
+        <button type="button" class="secondary-button" id="dismissOrderDialog">Tutup</button>
+        <button type="submit" class="primary-button" id="confirmOrderButton">Konfirmasi Deal &amp; Potong Stok</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

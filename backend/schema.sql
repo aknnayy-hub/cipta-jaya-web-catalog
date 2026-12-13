@@ -59,15 +59,20 @@ CREATE TABLE IF NOT EXISTS products (
 ) ENGINE=InnoDB;
 
 -- Tabel Pesanan
+-- Pesanan checkout berstatus pending; stok baru dikurangi setelah admin konfirmasi.
 CREATE TABLE IF NOT EXISTS orders (
-  id               VARCHAR(36)  NOT NULL,
-  customer_name    VARCHAR(100) NOT NULL,
-  delivery_address VARCHAR(500) NOT NULL,
-  notes            VARCHAR(300) DEFAULT NULL,
-  total_amount     BIGINT       NOT NULL DEFAULT 0,
-  status           VARCHAR(30)  NOT NULL DEFAULT 'pending_confirmation',
-  created_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id)
+  id             VARCHAR(36)  NOT NULL,
+  order_code     VARCHAR(10)  NOT NULL,
+  customer_name  VARCHAR(100) NOT NULL,
+  customer_phone VARCHAR(30)  NOT NULL DEFAULT '',
+  notes          VARCHAR(500) DEFAULT NULL,
+  status         ENUM('pending', 'completed', 'cancelled') NOT NULL DEFAULT 'pending',
+  total_amount   BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  confirmed_at   DATETIME     NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_orders_order_code (order_code),
+  INDEX idx_orders_status_created (status, created_at)
 ) ENGINE=InnoDB;
 
 -- Tabel Item Pesanan
@@ -76,12 +81,12 @@ CREATE TABLE IF NOT EXISTS order_items (
   order_id     VARCHAR(36)     NOT NULL,
   product_id   VARCHAR(36)     NOT NULL,
   product_name VARCHAR(180)    NOT NULL,
-  sku          VARCHAR(80)     NOT NULL,
-  unit         VARCHAR(40)     NOT NULL,
-  unit_price   BIGINT          NOT NULL,
-  quantity     INT UNSIGNED    NOT NULL,
-  line_total   BIGINT          NOT NULL,
+  price        BIGINT UNSIGNED NOT NULL,
+  qty          INT UNSIGNED    NOT NULL,
+  subtotal     BIGINT UNSIGNED NOT NULL,
   PRIMARY KEY (id),
   INDEX idx_order (order_id),
-  FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+  INDEX idx_order_items_product (product_id),
+  FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+  FOREIGN KEY (product_id) REFERENCES products(id)
 ) ENGINE=InnoDB;
