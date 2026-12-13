@@ -65,6 +65,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .page-head h1 { margin: 0; font-size: 26px; }
 
 .cart-layout { display: grid; grid-template-columns: 1.5fr 1fr; gap: 24px; align-items: start; }
+.cart-layout[hidden] { display: none; }
 .cart-items-card, .summary-card {
   border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
   padding: 20px; box-shadow: 0 4px 14px rgb(23 36 59 / 4%);

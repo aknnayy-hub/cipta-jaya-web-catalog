@@ -198,48 +198,6 @@ function showToast(message) {
   toast._timer = setTimeout(() => toast.classList.remove("show"), 2600);
 }
 
-// Checkout: simpan pesanan pending ke backend -> dapat order_code -> WhatsApp.
-// Stok produk di tampilan TIDAK diubah di sini; stok baru berkurang saat admin
-// mengonfirmasi pesanan di dashboard.
-async function checkoutWhatsApp() {
-  const cart = getCart();
-  if (!cart.length) {
-    showToast("Keranjang masih kosong. Silakan pilih material terlebih dahulu.");
-    return;
-  }
-  const button = document.getElementById("checkoutButton");
-  if (button) button.disabled = true;
-  try {
-    const order = await window.CIPTACheckout.createOrder({
-      customerName: window.CIPTACheckout.customerName(),
-      items: cart.map(item => ({
-        product_id: item.id,
-        qty: Number(item.qty) || 1,
-        price: Number(item.price) || 0
-      }))
-    });
-    const total = cart.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.qty) || 0), 0);
-    const message = window.CIPTACheckout.buildMessage({
-      orderCode: order.order_code,
-      items: cart.map(item => ({
-        name: item.name,
-        qty: item.qty,
-        unit: item.unit,
-        price: item.price
-      })),
-      total
-    });
-    window.CIPTACheckout.openWhatsApp(message);
-    // Kosongkan keranjang hanya setelah pesanan tersimpan & WhatsApp dibuka.
-    localStorage.removeItem(CART_KEY);
-    updateCartBadge();
-  } catch (error) {
-    showToast(error.message || "Checkout gagal. Keranjang tidak diubah.");
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
 // Harga satuan efektif: pakai harga_grosir (wholesalePrice) bila qty >= min_grosir (wholesaleMin).
 function effectiveUnitPrice(product, qty) {
   const base = Number(product.price) || 0;
@@ -450,8 +408,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const open = nav.classList.toggle("open");
     document.getElementById("menuButton").setAttribute("aria-expanded", String(open));
   });
-
-  document.getElementById("checkoutButton")?.addEventListener("click", checkoutWhatsApp);
 
   // Modal Quick View wiring.
   document.getElementById("qvClose")?.addEventListener("click", closeQuickView);

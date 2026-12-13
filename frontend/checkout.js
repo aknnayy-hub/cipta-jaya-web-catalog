@@ -22,6 +22,13 @@
     return ["http://127.0.0.1:3000", "http://localhost:3000"].includes(origin) ? "" : "http://127.0.0.1:3000";
   }
 
+  // Selalu hasilkan path root-relative (mis. "/api/orders"), termasuk saat
+  // halaman dibuka dari sub-folder seperti /keranjang/.
+  function apiUrl(path) {
+    const value = String(path || "");
+    return `${apiBase()}${value.startsWith("/") ? value : `/${value}`}`;
+  }
+
   function whatsappNumber() {
     const configured = String(window.CIPTA_WHATSAPP_NUMBER || "").replace(/\D/g, "");
     return configured || DEFAULT_WHATSAPP_NUMBER;
@@ -54,7 +61,7 @@
     if (!Array.isArray(items) || !items.length) {
       throw new Error("Keranjang masih kosong. Silakan pilih produk terlebih dahulu.");
     }
-    const response = await fetch(`${apiBase()}/api/orders`, {
+    const response = await fetch(apiUrl("/api/orders"), {
       method: "POST",
       credentials: "same-origin",
       headers: {"Content-Type": "application/json"},
@@ -105,7 +112,7 @@
   }
 
   window.CIPTACheckout = {
-    apiBase, whatsappNumber, formatRupiah, customerName, rememberCustomerName,
+    apiBase, apiUrl, whatsappNumber, formatRupiah, customerName, rememberCustomerName,
     createOrder, buildMessage, whatsappUrl, openWhatsApp
   };
 })();

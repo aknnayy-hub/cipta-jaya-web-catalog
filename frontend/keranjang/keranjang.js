@@ -1,5 +1,4 @@
 const CART_KEY = "cj_cart_items";
-const WA_NUMBER = "62895366125869";
 
 function formatRupiah(amount) {
   return "Rp " + Number(amount || 0).toLocaleString("id-ID");
@@ -74,6 +73,9 @@ function renderCart() {
   const layout = document.getElementById("cartLayout");
   const empty = document.getElementById("emptyCart");
   const listEl = document.getElementById("cartItemsList");
+  // Tombol checkout tidak boleh tertahan disabled; handler memvalidasi isi keranjang.
+  const checkoutBtn = document.getElementById("checkoutBtn");
+  if (checkoutBtn) checkoutBtn.disabled = false;
 
   const totalQty = cart.reduce((sum, item) => sum + Number(item.qty || 0), 0);
   const totalAmount = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
@@ -150,8 +152,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (input) updateQty(Number(input.dataset.qty), input.value);
   });
 
-  document.getElementById("checkoutForm")?.addEventListener("submit", event => {
-    event.preventDefault();
+  function openCheckoutConfirmation() {
     const cart = getCart();
     if (!cart.length) {
       showToast("Keranjang masih kosong, silakan pilih produk terlebih dahulu");
@@ -162,8 +163,28 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast(`Produk "${outItem.name}" stoknya habis, harap hapus dari keranjang`);
       return;
     }
+    const nameInput = document.getElementById("customerName");
+    if (!nameInput?.value.trim()) {
+      showToast("Nama pemesan wajib diisi sebelum checkout.");
+      nameInput?.focus();
+      return;
+    }
+    const addressInput = document.getElementById("customerAddress");
+    if (!addressInput?.value.trim()) {
+      showToast("Alamat pengiriman wajib diisi sebelum checkout.");
+      addressInput?.focus();
+      return;
+    }
     document.getElementById("recapPreview").textContent = buildRecapMessage();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
+  }
+
+  // Klik tombol selalu ditangani langsung, tidak bergantung pada validasi form.
+  document.getElementById("checkoutBtn")?.addEventListener("click", openCheckoutConfirmation);
+  // Enter di input tetap memicu alur yang sama.
+  document.getElementById("checkoutForm")?.addEventListener("submit", event => {
+    event.preventDefault();
+    openCheckoutConfirmation();
   });
 
   document.getElementById("confirmNo")?.addEventListener("click", () => dialog.close());
@@ -177,8 +198,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const button = document.getElementById("confirmYes");
     if (button) button.disabled = true;
-    let order;
     try {
+      if (!window.CIPTACheckout) throw new Error("Modul checkout tidak termuat. Muat ulang halaman.");
       // Simpan pesanan pending ke backend -> dapat order_code (CJ-XXXX).
       // Stok belum dikurangi; admin mengonfirmasi pesanan lewat dashboard.
       const address = (document.getElementById("customerAddress")?.value || "").trim();
@@ -188,7 +209,7 @@ document.addEventListener("DOMContentLoaded", () => {
       ].filter(Boolean).join(" | ");
       const customerName = (document.getElementById("customerName")?.value || "").trim() || "Pelanggan";
       window.CIPTACheckout.rememberCustomerName(customerName);
-      order = await window.CIPTACheckout.createOrder({
+      const order = await window.CIPTACheckout.createOrder({
         customerName,
         notes,
         items: cart.map(item => ({
@@ -197,19 +218,19 @@ document.addEventListener("DOMContentLoaded", () => {
           price: Number(item.price) || 0
         }))
       });
+      const message = buildRecapMessage(order.order_code);
+      const waUrl = window.CIPTACheckout.whatsappUrl(message);
+      if (!waUrl) throw new Error("Nomor WhatsApp toko belum dikonfigurasi.");
+      dialog.close();
+      // Pesanan tersimpan: kosongkan keranjang lalu langsung ke WhatsApp.
+      localStorage.removeItem(CART_KEY);
+      renderCart();
+      window.location.assign(waUrl);
     } catch (error) {
       showToast(error.message || "Checkout gagal. Keranjang tidak diubah.");
+    } finally {
       if (button) button.disabled = false;
-      return;
     }
-    const waNumber = window.CIPTACheckout?.whatsappNumber?.() || WA_NUMBER;
-    const text = encodeURIComponent(buildRecapMessage(order.order_code));
-    dialog.close();
-    // Kosongkan keranjang hanya setelah pesanan tersimpan & kode didapat.
-    localStorage.removeItem(CART_KEY);
-    renderCart();
-    window.open(`https://wa.me/${waNumber}?text=${text}`, "_blank", "noopener,noreferrer");
-    if (button) button.disabled = false;
   });
 
   document.getElementById("menuButton")?.addEventListener("click", () => {

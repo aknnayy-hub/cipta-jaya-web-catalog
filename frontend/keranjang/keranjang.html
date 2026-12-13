@@ -72,7 +72,7 @@
           <div class="summary-row total"><span>Total Estimasi</span><strong id="summaryTotal">Rp 0</strong></div>
         </div>
 
-        <form class="customer-form" id="checkoutForm">
+        <form class="customer-form" id="checkoutForm" novalidate>
           <label>
             Nama Pemesan / Proyek
             <input type="text" id="customerName" placeholder="Contoh: Budi / Proyek Menganti" maxlength="100" required>
@@ -85,7 +85,7 @@
             Catatan (opsional)
             <input type="text" id="customerNotes" placeholder="Contoh: Kirim pagi hari" maxlength="200">
           </label>
-          <button class="button button-wa" type="submit" id="checkoutBtn">
+          <button class="button button-wa" type="button" id="checkoutBtn">
             Checkout &amp; Kirim ke WhatsApp
           </button>
         </form>
