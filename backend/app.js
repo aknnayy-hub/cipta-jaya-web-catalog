@@ -98,6 +98,103 @@ async function insertPendingOrderRow(connection, order) {
   throw httpError(500, "Gagal membuat kode pesanan unik.");
 }
 
+// === Helper transaksi konfirmasi pesanan ===
+async function lockOrderForConfirmation(connection, orderId) {
+  const [orderRows] = await connection.execute(
+    "SELECT * FROM orders WHERE id = ? LIMIT 1 FOR UPDATE",
+    [orderId]
+  );
+  const order = Array.isArray(orderRows) ? orderRows[0] : null;
+  if (!order) throw httpError(404, "Pesanan tidak ditemukan.");
+  if (order.status !== "pending") {
+    throw httpError(409, "Pesanan sudah dikonfirmasi atau dibatalkan.");
+  }
+  return order;
+}
+
+async function lockProductsForConfirmation(connection, finalItems) {
+  const productIds = [...new Set(finalItems.map(item => item.productId))];
+  const placeholders = productIds.map(() => "?").join(",");
+  const [products] = await connection.execute(
+    `SELECT id, name, price, stock_qty FROM products
+     WHERE id IN (${placeholders}) FOR UPDATE`,
+    productIds
+  );
+  return new Map(
+    (Array.isArray(products) ? products : []).map(product => [String(product.id), product])
+  );
+}
+
+// Lengkapi nama/harga item final dari produk, hitung subtotal, lalu total.
+function validateConfirmedOrderItems(finalItems, productMap) {
+  for (const item of finalItems) {
+    const product = productMap.get(item.productId);
+    if (!product) throw httpError(404, "Satu atau beberapa produk tidak ditemukan.");
+    if (!item.productName) item.productName = product.name;
+    if (item.price === null) item.price = Number(product.price);
+    item.subtotal = item.price * item.qty;
+    if (!Number.isSafeInteger(item.subtotal)) {
+      throw httpError(400, "Subtotal item pesanan tidak valid.");
+    }
+  }
+  let total = 0;
+  for (const item of finalItems) {
+    total += item.subtotal;
+    if (!Number.isSafeInteger(total)) {
+      throw httpError(400, "Total pesanan melampaui batas yang dapat diproses.");
+    }
+  }
+  return total;
+}
+
+async function replaceOrderItemsInTx(connection, orderId, finalItems) {
+  await connection.execute("DELETE FROM order_items WHERE order_id = ?", [orderId]);
+  for (const item of finalItems) {
+    await connection.execute(
+      `INSERT INTO order_items
+        (order_id, product_id, product_name, price, qty, subtotal)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [orderId, item.productId, item.productName, item.price, item.qty, item.subtotal]
+    );
+  }
+}
+
+async function deductProductStocksInTx(connection, finalItems) {
+  // Jika ada produk yang sama di beberapa baris, jumlahkan qty-nya agar
+  // pengurangan stok tidak dobel.
+  const stockByProduct = new Map();
+  for (const item of finalItems) {
+    stockByProduct.set(item.productId, (stockByProduct.get(item.productId) || 0) + item.qty);
+  }
+  for (const [productId, qty] of stockByProduct) {
+    // stock_qty bertipe UNSIGNED; cast ke SIGNED agar pengurangan tidak
+    // overflow saat qty > stok, lalu GREATEST menahan hasil minimum 0.
+    await connection.execute(
+      "UPDATE products SET stock_qty = GREATEST(0, CAST(stock_qty AS SIGNED) - ?) WHERE id = ?",
+      [qty, productId]
+    );
+  }
+}
+
+async function completeOrderInTx(connection, orderId, total) {
+  await connection.execute(
+    "UPDATE orders SET status = 'completed', total_amount = ?, confirmed_at = NOW() WHERE id = ?",
+    [total, orderId]
+  );
+}
+
+function confirmedOrderItemsView(orderId, finalItems) {
+  return finalItems.map((item, index) => ({
+    id: index + 1,
+    order_id: orderId,
+    product_id: item.productId,
+    product_name: item.productName,
+    price: item.price,
+    qty: item.qty,
+    subtotal: item.subtotal
+  }));
+}
+
 // Validasi daftar item final yang dikirim admin saat konfirmasi pesanan.
 // Harga boleh dikirim frontend; jika tidak ada, harga diambil dari tabel products.
 function parseConfirmItems(input) {
@@ -156,10 +253,8 @@ function productView(row) {
   };
 }
 
-function validateProduct(input) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    return {error: "Gagal: Data produk tidak valid."};
-  }
+// Validasi kolom teks wajib produk (nama, SKU, kategori, satuan).
+function validateProductIdentity(input) {
   const name = String(input.name ?? "").trim();
   const sku = String(input.sku ?? "").trim();
   const category = String(input.category ?? "").trim();
@@ -174,7 +269,10 @@ function validateProduct(input) {
   if (category.length > 100) return {error: "Gagal: Kategori maksimal 100 karakter."};
   if (!unit) return {error: "Gagal: Satuan wajib diisi dengan benar."};
   if (unit.length > 40) return {error: "Gagal: Satuan maksimal 40 karakter."};
+  return {name, sku, category, unit};
+}
 
+function validateProductPrice(input) {
   const rawPrice = input.price;
   const priceMissing = rawPrice === null || rawPrice === undefined
     || (typeof rawPrice === "string" && rawPrice.trim() === "");
@@ -182,7 +280,10 @@ function validateProduct(input) {
   if (priceMissing || !Number.isSafeInteger(price) || price <= 0) {
     return {error: "Gagal: Harga satuan wajib diisi dengan angka bulat lebih dari 0."};
   }
+  return {price};
+}
 
+function validateProductStock(input) {
   const rawStock = input.stockQty;
   const stockMissing = rawStock === null || rawStock === undefined
     || (typeof rawStock === "string" && rawStock.trim() === "");
@@ -190,12 +291,19 @@ function validateProduct(input) {
   if (stockMissing || !Number.isSafeInteger(stockQty) || stockQty < 0 || stockQty > 4294967295) {
     return {error: "Gagal: Stok wajib diisi dengan angka bulat tidak negatif (0 atau lebih)."};
   }
+  return {stockQty};
+}
 
+function validateProductMedia(input) {
   const description = String(input.description ?? "").trim();
   const image = String(input.image ?? "").trim();
   if (description.length > 10000 || image.length > 2048) {
     return {error: "Gagal: Deskripsi atau URL gambar terlalu panjang."};
   }
+  return {description, image};
+}
+
+function validateProductWholesale(input) {
   const wholesalePrice = input.wholesalePrice == null || input.wholesalePrice === ""
     ? null
     : Number(input.wholesalePrice);
@@ -209,21 +317,47 @@ function validateProduct(input) {
       || (wholesaleMin !== null && (!Number.isSafeInteger(wholesaleMin) || wholesaleMin < 1 || wholesaleMin > 4294967295))) {
     return {error: "Harga dan minimum pembelian grosir tidak valid."};
   }
-  const jsonArray = (value, label) => {
-    if (value == null) return null;
-    if (!Array.isArray(value) || value.length > 100) throw new Error(`${label} harus berupa daftar maksimal 100 item.`);
-    return JSON.stringify(value);
-  };
+  return {wholesalePrice, wholesaleMin};
+}
+
+function toJsonArray(value, label) {
+  if (value == null) return null;
+  if (!Array.isArray(value) || value.length > 100) throw new Error(`${label} harus berupa daftar maksimal 100 item.`);
+  return JSON.stringify(value);
+}
+
+function validateProduct(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {error: "Gagal: Data produk tidak valid."};
+  }
+  const identity = validateProductIdentity(input);
+  if (identity.error) return identity;
+  const price = validateProductPrice(input);
+  if (price.error) return price;
+  const stock = validateProductStock(input);
+  if (stock.error) return stock;
+  const media = validateProductMedia(input);
+  if (media.error) return media;
+  const wholesale = validateProductWholesale(input);
+  if (wholesale.error) return wholesale;
   try {
     return {
       product: {
-        name, sku, category, unit, price, stockQty, description, image,
-        wholesalePrice, wholesaleMin,
+        name: identity.name,
+        sku: identity.sku,
+        category: identity.category,
+        unit: identity.unit,
+        price: price.price,
+        stockQty: stock.stockQty,
+        description: media.description,
+        image: media.image,
+        wholesalePrice: wholesale.wholesalePrice,
+        wholesaleMin: wholesale.wholesaleMin,
         featured: isBoolean(input.featured) ? input.featured : false,
         published: isBoolean(input.published) ? input.published : false,
-        gallery: jsonArray(input.gallery, "Galeri"),
-        benefits: jsonArray(input.benefits, "Manfaat"),
-        specifications: jsonArray(input.specifications, "Spesifikasi")
+        gallery: toJsonArray(input.gallery, "Galeri"),
+        benefits: toJsonArray(input.benefits, "Manfaat"),
+        specifications: toJsonArray(input.specifications, "Spesifikasi")
       }
     };
   } catch (error) {
@@ -1039,88 +1173,18 @@ function createApp({pool, sessionStore, env = process.env}) {
       connection = await pool.getConnection();
       await connection.beginTransaction();
 
-      const [orderRows] = await connection.execute(
-        "SELECT * FROM orders WHERE id = ? LIMIT 1 FOR UPDATE",
-        [orderId]
-      );
-      const order = Array.isArray(orderRows) ? orderRows[0] : null;
-      if (!order) throw httpError(404, "Pesanan tidak ditemukan.");
-      if (order.status !== "pending") {
-        throw httpError(409, "Pesanan sudah dikonfirmasi atau dibatalkan.");
-      }
+      const order = await lockOrderForConfirmation(connection, orderId);
+      const productMap = await lockProductsForConfirmation(connection, finalItems);
+      const total = validateConfirmedOrderItems(finalItems, productMap);
 
-      const productIds = [...new Set(finalItems.map(item => item.productId))];
-      const placeholders = productIds.map(() => "?").join(",");
-      const [products] = await connection.execute(
-        `SELECT id, name, price, stock_qty FROM products
-         WHERE id IN (${placeholders}) FOR UPDATE`,
-        productIds
-      );
-      const productMap = new Map(
-        (Array.isArray(products) ? products : []).map(product => [String(product.id), product])
-      );
-      for (const item of finalItems) {
-        const product = productMap.get(item.productId);
-        if (!product) throw httpError(404, "Satu atau beberapa produk tidak ditemukan.");
-        if (!item.productName) item.productName = product.name;
-        if (item.price === null) item.price = Number(product.price);
-        item.subtotal = item.price * item.qty;
-        if (!Number.isSafeInteger(item.subtotal)) {
-          throw httpError(400, "Subtotal item pesanan tidak valid.");
-        }
-      }
-      let total = 0;
-      for (const item of finalItems) {
-        total += item.subtotal;
-        if (!Number.isSafeInteger(total)) {
-          throw httpError(400, "Total pesanan melampaui batas yang dapat diproses.");
-        }
-      }
-
-      // 1) Ganti seluruh isi order_items dengan daftar item final dari admin.
-      await connection.execute("DELETE FROM order_items WHERE order_id = ?", [orderId]);
-      for (const item of finalItems) {
-        await connection.execute(
-          `INSERT INTO order_items
-            (order_id, product_id, product_name, price, qty, subtotal)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [orderId, item.productId, item.productName, item.price, item.qty, item.subtotal]
-        );
-      }
-
-      // 2) Kurangi stok produk final. Jika ada produk yang sama di beberapa
-      // baris, jumlahkan qty-nya agar pengurangan stok tidak dobel.
-      const stockByProduct = new Map();
-      for (const item of finalItems) {
-        stockByProduct.set(item.productId, (stockByProduct.get(item.productId) || 0) + item.qty);
-      }
-      for (const [productId, qty] of stockByProduct) {
-        // stock_qty bertipe UNSIGNED; cast ke SIGNED agar pengurangan tidak
-        // overflow saat qty > stok, lalu GREATEST menahan hasil minimum 0.
-        await connection.execute(
-          "UPDATE products SET stock_qty = GREATEST(0, CAST(stock_qty AS SIGNED) - ?) WHERE id = ?",
-          [qty, productId]
-        );
-      }
-      // Status stok di dashboard (inStock/stockStatus) diturunkan dari stock_qty
-      // melalui productView(), jadi stock_qty = 0 otomatis menjadi "Stok Habis".
-
-      // 3) Tandai pesanan selesai dengan total terbaru.
-      await connection.execute(
-        "UPDATE orders SET status = 'completed', total_amount = ?, confirmed_at = NOW() WHERE id = ?",
-        [total, orderId]
-      );
+      // 1) Ganti item, 2) potong stok, 3) tandai selesai: satu transaksi.
+      await replaceOrderItemsInTx(connection, orderId, finalItems);
+      await deductProductStocksInTx(connection, finalItems);
+      // Status stok dashboard diturunkan dari stock_qty (productView), jadi
+      // stock_qty = 0 otomatis menjadi "Stok Habis".
+      await completeOrderInTx(connection, orderId, total);
       await connection.commit();
 
-      const savedItems = finalItems.map((item, index) => ({
-        id: index + 1,
-        order_id: orderId,
-        product_id: item.productId,
-        product_name: item.productName,
-        price: item.price,
-        qty: item.qty,
-        subtotal: item.subtotal
-      }));
       res.json({
         message: "Pesanan berhasil dikonfirmasi.",
         data: orderView({
@@ -1128,7 +1192,7 @@ function createApp({pool, sessionStore, env = process.env}) {
           status: "completed",
           total_amount: total,
           confirmed_at: new Date().toISOString()
-        }, savedItems)
+        }, confirmedOrderItemsView(orderId, finalItems))
       });
     } catch (error) {
       if (connection) {
