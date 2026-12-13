@@ -2,8 +2,8 @@
 
 Katalog HTML/JavaScript dan dashboard admin berjalan melalui server Node.js,
 dengan data produk, stok, sesi admin, dan checkout intent tersimpan di MySQL.
-Halaman utama tersedia di `/`; katalog lain tetap dapat dibuka lewat
-`/halaman.2/index.html`, `/halaman.3/index.html`, dan `/halaman.4/index.html`.
+Halaman utama tersedia di `/`; katalog produk di `/katalog/katalog.html` dan
+keranjang belanja di `/keranjang/keranjang.html`.
 
 ## Menyiapkan aplikasi
 

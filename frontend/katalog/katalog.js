@@ -155,7 +155,7 @@ async function loadProducts() {
     const list = Array.isArray(payload) ? payload : (payload.data || payload.items || []);
     // Tampilkan semua produk yang dipublikasikan & tidak diarsipkan admin; JANGAN filter statis di sini.
     products = list.map(mapProduct).filter(p => p.published !== false && !p.archived);
-  } catch (error) {
+  } catch {
     products = [];                                // jangan tampilkan data contoh saat server aktif
     showToast("Data katalog gagal dimuat dari server.");
   }

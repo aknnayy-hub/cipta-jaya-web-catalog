@@ -8,6 +8,7 @@ Tanpa server, halaman dapat dibuka langsung sebagai preview mockup dengan data
 contoh bawaan. Pada mode server, produk dan status stok selalu berasal dari API;
 data contoh tidak digunakan sebagai fallback jika API gagal.
 
-Halaman publik yang tersedia: `halaman.awal/index.html`, `halaman.2/index.html`,
-`halaman.3/index.html`, dan `halaman.4/index.html`. Dashboard berada di
-`dashboard/dashboard.html` dan memerlukan sesi admin.
+Halaman publik yang tersedia: `halaman.awal/index.html`, `katalog/katalog.html`,
+dan `keranjang/keranjang.html`. Dashboard berada di `dashboard/dashboard.html`
+(Kelola Produk) dan `dashboard/konfirmasi-pesanan.html` (Konfirmasi Pesanan);
+keduanya memerlukan sesi admin.

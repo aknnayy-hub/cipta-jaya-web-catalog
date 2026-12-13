@@ -61,7 +61,7 @@ const sampleProducts = [
   }
 ];
 let products = API_ENABLED ? [] : [...sampleProducts];
-let activeCategory = "";
+const activeCategory = "";
 let loadFailed = false;
 let loading = API_ENABLED;
 let searchTimeout;
@@ -291,16 +291,6 @@ function toast(message) {
   node.classList.add("show");
   window.clearTimeout(toast.timer);
   toast.timer = window.setTimeout(() => node.classList.remove("show"), 2600);
-}
-
-function addToCart(product) {
-  if (isOutOfStock(product)) return;
-  const id = String(product.id);
-  const current = cart.get(id);
-  cart.set(id, {product, quantity: (current?.quantity || 0) + 1});
-  persistCart();
-  renderCart();
-  toast(`${product.name} ditambahkan ke keranjang.`);
 }
 
 function openProductDetails(product) {
