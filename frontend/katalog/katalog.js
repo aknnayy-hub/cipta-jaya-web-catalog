@@ -162,22 +162,8 @@ async function loadProducts() {
   renderProducts();
 }
 
-function formatRupiah(amount) {
-  return "Rp " + Number(amount || 0).toLocaleString("id-ID");
-}
-
-function isOutOfStock(product) {
-  if (!product) return false;
-  if (product.inStock === false || product.in_stock === false) return true;
-
-  const status = String(product.status || product.stockStatus || product.availability || "").toLowerCase();
-  if (status.includes("stok habis") || status === "out of stock" || status === "out-of-stock" || status === "habis") return true;
-
-  const rawStockQty = product.stockQty ?? product.stock_qty ?? product.stock ?? null;
-  if (rawStockQty == null || rawStockQty === "") return false;
-  const stockQty = Number(rawStockQty);
-  return Number.isFinite(stockQty) ? stockQty <= 0 : false;
-}
+// Utilitas bersama (frontend/shared-utils.js): format Rupiah & cek stok habis.
+const {formatRupiah, isOutOfStock} = window.SharedUtils;
 
 function getCart() {
   try {

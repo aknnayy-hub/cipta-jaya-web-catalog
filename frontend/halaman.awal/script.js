@@ -67,7 +67,6 @@ let loading = API_ENABLED;
 let searchTimeout;
 let requestNumber = 0;
 const cart = new Map();
-const money = new Intl.NumberFormat("id-ID");
 const productGrid = document.querySelector("#productGrid");
 const searchInputs = [document.querySelector("#catalogSearch"), document.querySelector("#mobileSearch")];
 const detailDialog = document.querySelector("#detailDialog");
@@ -98,22 +97,8 @@ function productImage(value) {
   }
 }
 
-function formatPrice(value) {
-  return `Rp ${money.format(Number(value) || 0)}`;
-}
-
-function isOutOfStock(product) {
-  if (!product) return false;
-  if (product.inStock === false || product.in_stock === false) return true;
-
-  const status = String(product.status || product.stockStatus || product.availability || "").toLowerCase();
-  if (status.includes("stok habis") || status === "out of stock" || status === "out-of-stock" || status === "habis") return true;
-
-  const rawStockQty = product.stockQty ?? product.stock_qty ?? product.stock ?? null;
-  if (rawStockQty == null || rawStockQty === "") return false;
-  const stockQty = Number(rawStockQty);
-  return Number.isFinite(stockQty) ? stockQty <= 0 : false;
-}
+// Utilitas bersama (frontend/shared-utils.js): cek stok habis & format Rupiah.
+const {isOutOfStock, formatRupiah: formatPrice} = window.SharedUtils;
 
 function productMatchesCategory(product, category) {
   if (!category) return true;
