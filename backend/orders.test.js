@@ -152,12 +152,18 @@ test("POST /api/orders creates a pending CJ-XXXX order without reducing stock", 
   assert.ok(!pool.calls.some(call => call.sql.startsWith("UPDATE products")));
 });
 
-test("GET /api/orders requires admin and supports status/search filters", async t => {
+test("GET /api/orders requires admin, exposes reservation info, and prioritizes active pending orders", async t => {
   const item = {
     id: 1, order_id: "order-1", product_id: "prod-1", product_name: "Semen Test",
     price: 1000, qty: 3, subtotal: 3000
   };
-  const pool = makePool({products: [product], orders: [pendingOrder], items: [item]});
+  // Dua pesanan pending aktif; yang lebih lama harus tampil lebih dulu.
+  const now = Date.now();
+  const olderOrder = {...pendingOrder, id: "order-older", order_code: "CJ-1234", created_at: new Date(now - 3 * 60 * 60 * 1000).toISOString()};
+  const newerOrder = {...pendingOrder, id: "order-newer", order_code: "CJ-1235", created_at: new Date(now - 2 * 60 * 60 * 1000).toISOString()};
+  const olderItem = {...item, order_id: "order-older"};
+  const newerItem = {...item, id: 2, order_id: "order-newer"};
+  const pool = makePool({products: [product], orders: [newerOrder, olderOrder], items: [newerItem, olderItem]});
   const {server, base} = await startApp(pool);
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
 
@@ -168,10 +174,19 @@ test("GET /api/orders requires admin and supports status/search filters", async 
   const response = await fetch(`${base}/api/orders?status=pending&search=CJ-12`, {headers: {Cookie: cookie}});
   assert.equal(response.status, 200);
   const payload = await response.json();
-  assert.equal(payload.total, 1);
+  assert.equal(payload.total, 2);
+  // Pending aktif diurutkan created_at ASC (paling dekat expired lebih dulu).
   assert.equal(payload.data[0].order_code, "CJ-1234");
+  assert.equal(payload.data[1].order_code, "CJ-1235");
   assert.equal(payload.data[0].items[0].qty, 3);
   assert.equal(payload.data[0].items[0].subtotal, 3000);
+  // Info reservasi per pesanan: durasi aktif, waktu kedaluwarsa, dan flag.
+  assert.equal(payload.data[0].reservation_hours, 24);
+  assert.equal(
+    Date.parse(payload.data[0].expires_at) - Date.parse(payload.data[0].created_at),
+    24 * 60 * 60 * 1000
+  );
+  assert.equal(payload.data[0].is_expired, false);
   assert.ok(pool.calls.some(call => call.sql.includes("status = ?") && call.sql.includes("order_code LIKE ?")));
 });
 

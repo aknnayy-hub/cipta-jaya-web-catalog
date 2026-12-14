@@ -144,8 +144,19 @@ function orderItemView(row) {
   };
 }
 
-function orderView(row, items = []) {
+function orderReservationInfo(row, reservationHours) {
+  const createdMs = Date.parse(toIsoDate(row.created_at) || "");
+  const expiresMs = Number.isFinite(createdMs) ? createdMs + reservationHours * 60 * 60 * 1000 : Number.NaN;
+  const expiresAt = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null;
   return {
+    reservation_hours: reservationHours,
+    expires_at: expiresAt,
+    is_expired: row.status === "pending" && expiresAt !== null && Date.now() > expiresMs
+  };
+}
+
+function orderView(row, items = [], reservationHours = null) {
+  const view = {
     id: row.id,
     order_code: row.order_code,
     customer_name: row.customer_name,
@@ -157,6 +168,18 @@ function orderView(row, items = []) {
     confirmed_at: toIsoDate(row.confirmed_at),
     items: items.map(orderItemView)
   };
+  return reservationHours == null ? view : {...view, ...orderReservationInfo(row, reservationHours)};
+}
+
+// Pesanan pending yang belum kedaluwarsa diprioritaskan (paling lama dulu,
+// karena paling dekat batas reservasinya), sisanya tetap terbaru dulu.
+function compareOrdersByReservation(a, b) {
+  const aActive = a.status === "pending" && !a.is_expired;
+  const bActive = b.status === "pending" && !b.is_expired;
+  if (aActive !== bActive) return aActive ? -1 : 1;
+  const aCreated = Date.parse(a.created_at) || 0;
+  const bCreated = Date.parse(b.created_at) || 0;
+  return aActive && bActive ? aCreated - bCreated : bCreated - aCreated;
 }
 
 // Simpan header pesanan pending. Kode pesanan diulang otomatis jika bentrok.
@@ -1412,6 +1435,7 @@ function createApp({pool, sessionStore, env = process.env}) {
     }
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
     try {
+      const reservationHours = await getReservationHours(pool);
       const [orderRows] = await pool.execute(
         `SELECT * FROM orders ${where} ORDER BY created_at DESC, id DESC`,
         values
@@ -1433,10 +1457,10 @@ function createApp({pool, sessionStore, env = process.env}) {
         if (!itemsByOrder.has(key)) itemsByOrder.set(key, []);
         itemsByOrder.get(key).push(item);
       }
-      res.json({
-        data: orders.map(order => orderView(order, itemsByOrder.get(String(order.id)) || [])),
-        total: orders.length
-      });
+      const data = orders
+        .map(order => orderView(order, itemsByOrder.get(String(order.id)) || [], reservationHours))
+        .sort(compareOrdersByReservation);
+      res.json({data, total: orders.length});
     } catch (error) {
       next(error);
     }
