@@ -61,7 +61,7 @@
           <div class="table-scroll orders-table-wrap">
             <table class="orders-table">
               <thead>
-                <tr><th>Kode Pesanan</th><th>Pelanggan</th><th>Tanggal</th><th>Item</th><th>Total</th><th>Status</th><th>Aksi</th></tr>
+                <tr><th>Kode Pesanan</th><th>Pelanggan</th><th>Tanggal</th><th>Batas Waktu / Sisa Waktu</th><th>Item</th><th>Total</th><th>Status</th><th>Aksi</th></tr>
               </thead>
               <tbody id="orderRows"></tbody>
             </table>
@@ -92,6 +92,7 @@
         <div><small>WHATSAPP</small><b id="orderCustomerPhoneText">-</b></div>
         <div><small>CATATAN</small><p id="orderNotesText">-</p></div>
       </div>
+      <div class="order-reservation" id="orderReservationStatus" hidden></div>
 
       <section class="order-items-section">
         <div class="order-section-heading"><h3>Item Pesanan</h3><span id="orderItemCount">0 item</span></div>
@@ -117,7 +118,7 @@
         <button type="button" class="danger-button" id="cancelOrderButton" hidden>Batalkan Pesanan</button>
         <span class="order-action-spacer"></span>
         <button type="button" class="secondary-button" id="dismissOrderDialog">Tutup</button>
-        <button type="submit" class="primary-button" id="confirmOrderButton">Konfirmasi Deal &amp; Potong Stok</button>
+        <button type="submit" class="primary-button" id="confirmOrderButton">Setujui &amp; Konfirmasi</button>
       </div>
     </form>
   </dialog>

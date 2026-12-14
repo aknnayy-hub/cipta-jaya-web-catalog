@@ -210,8 +210,10 @@ async function lockOrderForConfirmation(connection, orderId) {
   );
   const order = Array.isArray(orderRows) ? orderRows[0] : null;
   if (!order) throw httpError(404, "Pesanan tidak ditemukan.");
-  if (order.status !== "pending") {
-    throw httpError(409, "Pesanan sudah dikonfirmasi atau dibatalkan.");
+  // Pesanan cancelled boleh dikonfirmasi ulang; completed tidak.
+  if (order.status === "completed") throw httpError(400, "Pesanan sudah dikonfirmasi.");
+  if (order.status !== "pending" && order.status !== "cancelled") {
+    throw httpError(400, "Status pesanan tidak dapat dikonfirmasi.");
   }
   return order;
 }
@@ -293,6 +295,23 @@ async function deductProductStocksInTx(connection, finalItems) {
     // overflow saat qty > stok, lalu GREATEST menahan hasil minimum 0.
     await connection.execute(
       "UPDATE products SET stock_qty = GREATEST(0, CAST(stock_qty AS SIGNED) - ?) WHERE id = ?",
+      [qty, productId]
+    );
+  }
+}
+
+// Kembalikan stok fisik saat pesanan completed dibatalkan. Qty produk yang
+// sama di beberapa baris dijumlahkan agar pengembalian tidak dobel.
+async function restoreProductStocksInTx(connection, items) {
+  const qtyByProduct = new Map();
+  for (const item of items) {
+    const productId = String(item.product_id);
+    qtyByProduct.set(productId, (qtyByProduct.get(productId) || 0) + (Number(item.qty) || 0));
+  }
+  for (const [productId, qty] of qtyByProduct) {
+    if (qty < 1) continue;
+    await connection.execute(
+      "UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?",
       [qty, productId]
     );
   }
@@ -1516,19 +1535,42 @@ function createApp({pool, sessionStore, env = process.env}) {
     }
   });
 
-  // Batalkan pesanan tanpa menyentuh stok products.
+  // Batalkan pesanan. Pending: tanpa perubahan stok. Completed: stok fisik
+  // setiap item dikembalikan dalam transaksi yang sama.
   app.patch("/api/orders/:id/cancel", requireAdmin, async (req, res, next) => {
     const orderId = String(req.params.id);
+    let connection;
     try {
-      const [rows] = await pool.execute("SELECT id FROM orders WHERE id = ? LIMIT 1", [orderId]);
-      if (!rows.length) return res.status(404).json({message: "Pesanan tidak ditemukan."});
-      await pool.execute("UPDATE orders SET status = 'cancelled' WHERE id = ?", [orderId]);
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [orderRows] = await connection.execute(
+        "SELECT * FROM orders WHERE id = ? LIMIT 1 FOR UPDATE",
+        [orderId]
+      );
+      const order = Array.isArray(orderRows) ? orderRows[0] : null;
+      if (!order) throw httpError(404, "Pesanan tidak ditemukan.");
+      if (order.status === "cancelled") throw httpError(400, "Pesanan sudah dibatalkan.");
+      if (order.status === "completed") {
+        const [items] = await connection.execute(
+          "SELECT product_id, qty FROM order_items WHERE order_id = ?",
+          [orderId]
+        );
+        await restoreProductStocksInTx(connection, Array.isArray(items) ? items : []);
+      }
+      await connection.execute("UPDATE orders SET status = 'cancelled' WHERE id = ?", [orderId]);
+      await connection.commit();
       res.json({
         message: "Pesanan dibatalkan.",
         data: {id: orderId, status: "cancelled"}
       });
     } catch (error) {
+      if (connection) {
+        try { await connection.rollback(); } catch { /* transaksi mungkin sudah berakhir */ }
+      }
+      if (error.status) return res.status(error.status).json({message: error.message, error: error.message});
       next(error);
+    } finally {
+      if (connection) connection.release();
     }
   });
 

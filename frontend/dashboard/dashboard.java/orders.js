@@ -21,6 +21,8 @@ const STATUS_META = {
   completed: {label: "Selesai Dikonfirmasi", className: "completed"},
   cancelled: {label: "Dibatalkan", className: "cancelled"}
 };
+// Ambang prioritas: <= 30 menit ditandai "Segera Konfirmasi".
+const URGENT_RESERVATION_MS = 30 * 60 * 1000;
 
 let orders = [];
 let activeStatus = "all";
@@ -74,6 +76,45 @@ function formatDate(value) {
 function statusMeta(status) {
   return STATUS_META[status] || {label: status || "-", className: ""};
 }
+
+// === Hitung mundur reservasi (satu interval global) ===
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+function countdownText(remainingMs) {
+  const totalSeconds = Math.max(0, Math.floor(remainingMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${pad2(hours)}j ${pad2(minutes)}m ${pad2(seconds)}d`;
+}
+
+function updateCountdownElement(element) {
+  if (!element) return;
+  const expiresMs = Date.parse(element.dataset.expiresAt || "");
+  if (!Number.isFinite(expiresMs)) {
+    element.textContent = "-";
+    element.classList.remove("is-safe", "is-urgent", "is-expired");
+    return;
+  }
+  const remaining = expiresMs - Date.now();
+  const expired = remaining <= 0;
+  const urgent = !expired && remaining <= URGENT_RESERVATION_MS;
+  element.classList.toggle("is-expired", expired);
+  element.classList.toggle("is-urgent", urgent);
+  element.classList.toggle("is-safe", !expired && !urgent);
+  element.textContent = expired
+    ? "Kedaluwarsa - Stok Dilepas"
+    : `Sisa: ${countdownText(remaining)}${urgent ? " • Segera Konfirmasi" : ""}`;
+}
+
+function updateCountdowns() {
+  document.querySelectorAll("[data-expires-at]").forEach(element => updateCountdownElement(element));
+}
+
+// Satu timer untuk seluruh halaman; tidak memanggil API ulang.
+window.setInterval(updateCountdowns, 1000);
 
 async function request(url, options = {}) {
   const response = await fetch(url, {
@@ -148,22 +189,31 @@ function updateCounts() {
   }
 }
 
+function reservationCell(order) {
+  if (order.status !== "pending") return `<span class="order-time-muted">-</span>`;
+  if (!order.expires_at) return `<span class="order-time-muted">-</span>`;
+  return `<span class="order-time-badge" data-expires-at="${escapeHtml(order.expires_at)}">-</span>
+    <span class="order-expiry-date">Batas: ${formatDate(order.expires_at)}</span>`;
+}
+
 function renderOrders() {
   const list = filteredOrders();
   orderRows.innerHTML = list.map(order => {
     const meta = statusMeta(order.status);
     const itemSummary = (order.items || []).map(item => `${item.product_name} (${item.qty})`).join(", ") || "-";
-    const actions = order.status === "pending"
-      ? `<button class="confirm" data-action="process" data-id="${escapeHtml(order.id)}">Proses / Konfirmasi</button><button class="cancel" data-action="cancel" data-id="${escapeHtml(order.id)}">Batalkan</button>`
+    // Satu tombol saja: keputusan final dilakukan di dalam modal detail.
+    const action = order.status === "pending"
+      ? `<button class="confirm" data-action="open" data-id="${escapeHtml(order.id)}">Konfirmasi</button>`
       : `<button data-action="view" data-id="${escapeHtml(order.id)}">Lihat Detail</button>`;
     return `<tr>
       <td><b class="order-code">${escapeHtml(order.order_code || "-")}</b><span class="order-id-small">${escapeHtml(String(order.id || "").slice(0, 8))}</span></td>
       <td><b class="order-customer">${escapeHtml(order.customer_name || "-")}</b><span class="order-phone">${escapeHtml(order.customer_phone || "-")}</span></td>
       <td><span class="order-date">${formatDate(order.created_at)}</span></td>
+      <td>${reservationCell(order)}</td>
       <td><span class="order-items-preview" title="${escapeHtml(itemSummary)}">${escapeHtml(itemSummary)}</span></td>
       <td><span class="order-total">${formatRupiah(order.total_amount)}</span></td>
       <td><span class="status-pill ${meta.className}">${meta.label}</span></td>
-      <td><div class="row-actions">${actions}</div></td>
+      <td><div class="row-actions">${action}</div></td>
     </tr>`;
   }).join("");
   emptyState.hidden = list.length > 0;
@@ -174,6 +224,7 @@ function renderOrders() {
     ? "Gagal memuat data pesanan dari server"
     : `Menampilkan ${list.length} dari ${orders.length} pesanan`;
   updateCounts();
+  updateCountdowns();
 }
 
 async function loadOrders() {
@@ -245,6 +296,31 @@ async function openOrderDialog(order = null) {
   orderDialog.showModal();
 }
 
+function renderReservationStatus() {
+  const node = document.querySelector("#orderReservationStatus");
+  if (!node) return;
+  if (!editingOrder) {
+    node.hidden = true;
+    node.innerHTML = "";
+    return;
+  }
+  if (editingOrder.status === "pending") {
+    node.hidden = false;
+    if (!editingOrder.expires_at) {
+      node.innerHTML = `<span class="order-time-muted">Batas waktu reservasi tidak tersedia.</span>`;
+      return;
+    }
+    const duration = editingOrder.reservation_hours ? ` • reservasi ${editingOrder.reservation_hours} jam` : "";
+    node.innerHTML = `<span class="order-time-badge" data-expires-at="${escapeHtml(editingOrder.expires_at)}">-</span>
+      <small class="order-expiry-date">Batas: ${formatDate(editingOrder.expires_at)}${duration}</small>`;
+    updateCountdowns();
+    return;
+  }
+  node.hidden = false;
+  const meta = statusMeta(editingOrder.status);
+  node.innerHTML = `<span class="status-pill ${meta.className}">${meta.label}</span>`;
+}
+
 function renderOrderDialog() {
   if (!editingOrder) return;
   const isNew = !editingOrder.id;
@@ -269,7 +345,8 @@ function renderOrderDialog() {
   orderProductSearchSection.hidden = !canEdit;
   confirmOrderButton.hidden = !canEdit;
   cancelOrderButton.hidden = isNew || !canEdit;
-  confirmOrderButton.textContent = isNew ? "Simpan & Konfirmasi Pesanan" : "Konfirmasi Deal & Potong Stok";
+  confirmOrderButton.textContent = isNew ? "Simpan & Konfirmasi Pesanan" : "Setujui & Konfirmasi";
+  renderReservationStatus();
   renderOrderItems();
 }
 
@@ -467,7 +544,7 @@ orderForm.addEventListener("submit", async event => {
     showOrderError(error.message || "Pesanan gagal dikonfirmasi.");
   } finally {
     confirmOrderButton.disabled = false;
-    confirmOrderButton.textContent = editingOrder?.id ? "Konfirmasi Deal & Potong Stok" : "Simpan & Konfirmasi Pesanan";
+    confirmOrderButton.textContent = editingOrder?.id ? "Setujui & Konfirmasi" : "Simpan & Konfirmasi Pesanan";
   }
 });
 
@@ -477,8 +554,7 @@ orderRows.addEventListener("click", event => {
   if (!button) return;
   const order = orders.find(item => String(item.id) === String(button.dataset.id));
   if (!order) return;
-  if (button.dataset.action === "cancel") cancelOrder(order);
-  else openOrderDialog(order); // process / view
+  openOrderDialog(order); // Konfirmasi (pending) / Lihat Detail (selesai)
 });
 
 document.querySelector("#manualOrder").addEventListener("click", () => openOrderDialog(null));
@@ -488,6 +564,11 @@ orderDialog.addEventListener("close", () => {
   editingOrder = null;
   clearOrderError();
   hideProductSearch();
+  const reservationStatus = document.querySelector("#orderReservationStatus");
+  if (reservationStatus) {
+    reservationStatus.hidden = true;
+    reservationStatus.innerHTML = "";
+  }
 });
 cancelOrderButton.addEventListener("click", () => {
   if (editingOrder?.id) cancelOrder({...editingOrder});

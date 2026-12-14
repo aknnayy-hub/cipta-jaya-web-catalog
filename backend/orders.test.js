@@ -43,10 +43,23 @@ function makePool({products = [], orders = [], items = []} = {}) {
       }
       if (sql.startsWith("UPDATE orders")) {
         orderUpdates.push({sql, params});
+        // Simulasikan perubahan status agar request berikutnya melihat state terbaru.
+        const target = sql.includes("status = 'completed'")
+          ? orders.find(order => order.id === params[params.length - 1])
+          : orders.find(order => order.id === params[0]);
+        if (target) {
+          if (sql.includes("status = 'completed'")) target.status = "completed";
+          if (sql.includes("status = 'cancelled'")) target.status = "cancelled";
+        }
         return [{affectedRows: 1}, []];
       }
       if (sql.startsWith("SELECT * FROM orders WHERE id = ?")) {
         return [orders.filter(order => order.id === params[0]), []];
+      }
+      if (sql.startsWith("SELECT product_id, qty FROM order_items")) {
+        return [items
+          .filter(item => String(item.order_id) === String(params[0]))
+          .map(item => ({product_id: item.product_id, qty: item.qty})), []];
       }
       return [[], []];
     }
@@ -251,4 +264,62 @@ test("PATCH /api/orders/:id/cancel changes only the order status", async t => {
     && call.params[0] === "order-1"
   ));
   assert.deepEqual(pool.stockUpdates, []);
+});
+
+test("confirming a cancelled order completes it and deducts stock, but rejects when stock is gone", async t => {
+  const mutableProduct = {...product, stock_qty: 1};
+  const pool = makePool({
+    products: [mutableProduct],
+    orders: [
+      {...pendingOrder, status: "cancelled"},
+      {...pendingOrder, id: "order-2", order_code: "CJ-5678", status: "cancelled"}
+    ],
+    items: []
+  });
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+  const headers = {"Content-Type": "application/json", Cookie: cookie};
+
+  // Pesanan cancelled boleh dikonfirmasi ulang -> completed + stok berkurang.
+  const confirmed = await fetch(`${base}/api/orders/order-1/confirm`, {
+    method: "POST", headers, body: JSON.stringify({items: [{product_id: "prod-1", qty: 1}]})
+  });
+  assert.equal(confirmed.status, 200);
+  assert.equal((await confirmed.json()).data.status, "completed");
+  assert.deepEqual(pool.stockUpdates[0], [1, "prod-1"]);
+
+  // Stok fisik habis -> konfirmasi pesanan cancelled lain ditolak.
+  mutableProduct.stock_qty = 0;
+  const rejected = await fetch(`${base}/api/orders/order-2/confirm`, {
+    method: "POST", headers, body: JSON.stringify({items: [{product_id: "prod-1", qty: 1}]})
+  });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).message, /Semen Test/);
+  assert.equal(pool.stockUpdates.length, 1);
+});
+
+test("cancelling a completed order restores product stock exactly once", async t => {
+  const pool = makePool({
+    products: [product],
+    orders: [{...pendingOrder, status: "completed"}],
+    items: [{id: 1, order_id: "order-1", product_id: "prod-1", product_name: "Semen Test", price: 1000, qty: 4, subtotal: 4000}]
+  });
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+
+  const response = await fetch(`${base}/api/orders/order-1/cancel`, {method: "PATCH", headers: {Cookie: cookie}});
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).data.status, "cancelled");
+  assert.deepEqual(pool.stockUpdates[0], [4, "prod-1"]);
+  assert.ok(pool.orderUpdates.some(call =>
+    call.sql === "UPDATE orders SET status = 'cancelled' WHERE id = ?" && call.params[0] === "order-1"
+  ));
+
+  // Pembatalan kedua ditolak dan tidak mengembalikan stok lagi.
+  const second = await fetch(`${base}/api/orders/order-1/cancel`, {method: "PATCH", headers: {Cookie: cookie}});
+  assert.equal(second.status, 400);
+  assert.match((await second.json()).message, /dibatalkan/);
+  assert.equal(pool.stockUpdates.length, 1);
 });
