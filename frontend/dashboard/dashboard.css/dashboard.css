@@ -164,3 +164,5 @@
 .order-reservation{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border:1px solid #dfe7ff;border-radius:9px;background:#f7f9ff}
 .order-reservation[hidden]{display:none}
 .order-reservation .order-expiry-date{margin-top:0}
+.order-cancelled-note{padding:10px 12px;border:1px solid #f3dfae;border-radius:9px;background:#fff8e8;color:#7a5600;font-size:11px;line-height:1.55}
+.order-cancelled-note[hidden]{display:none}

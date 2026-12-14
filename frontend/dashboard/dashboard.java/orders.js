@@ -77,6 +77,11 @@ function statusMeta(status) {
   return STATUS_META[status] || {label: status || "-", className: ""};
 }
 
+function confirmButtonLabel(order) {
+  if (!order?.id) return "Simpan & Konfirmasi Pesanan";
+  return order.status === "cancelled" ? "Konfirmasi Ulang (Langsung Selesai)" : "Setujui & Konfirmasi";
+}
+
 // === Hitung mundur reservasi (satu interval global) ===
 function pad2(value) {
   return String(value).padStart(2, "0");
@@ -204,7 +209,9 @@ function renderOrders() {
     // Satu tombol saja: keputusan final dilakukan di dalam modal detail.
     const action = order.status === "pending"
       ? `<button class="confirm" data-action="open" data-id="${escapeHtml(order.id)}">Konfirmasi</button>`
-      : `<button data-action="view" data-id="${escapeHtml(order.id)}">Lihat Detail</button>`;
+      : order.status === "cancelled"
+        ? `<button class="confirm" data-action="open" data-id="${escapeHtml(order.id)}">Proses Ulang</button>`
+        : `<button data-action="view" data-id="${escapeHtml(order.id)}">Lihat Detail</button>`;
     return `<tr>
       <td><b class="order-code">${escapeHtml(order.order_code || "-")}</b><span class="order-id-small">${escapeHtml(String(order.id || "").slice(0, 8))}</span></td>
       <td><b class="order-customer">${escapeHtml(order.customer_name || "-")}</b><span class="order-phone">${escapeHtml(order.customer_phone || "-")}</span></td>
@@ -299,7 +306,7 @@ async function openOrderDialog(order = null) {
 function renderReservationStatus() {
   const node = document.querySelector("#orderReservationStatus");
   if (!node) return;
-  if (!editingOrder) {
+  if (!editingOrder || !editingOrder.id) {
     node.hidden = true;
     node.innerHTML = "";
     return;
@@ -324,13 +331,20 @@ function renderReservationStatus() {
 function renderOrderDialog() {
   if (!editingOrder) return;
   const isNew = !editingOrder.id;
-  const canEdit = editingOrder.status === "pending";
+  const isPending = editingOrder.status === "pending";
+  const isCancelled = editingOrder.status === "cancelled";
+  const isCompleted = editingOrder.status === "completed";
+  const canEditItems = isPending || isCancelled;
+
   document.querySelector("#orderDialogTitle").textContent = isNew
     ? "Catat Pesanan Manual WA"
-    : `${canEdit ? "Proses" : "Detail"} Pesanan ${editingOrder.order_code || ""}`;
-  document.querySelector("#orderDialogSubtitle").textContent = canEdit
+    : `${isPending ? "Proses" : isCancelled ? "Konfirmasi Ulang" : "Detail"} Pesanan ${editingOrder.order_code || ""}`;
+  document.querySelector("#orderDialogSubtitle").textContent = isPending
     ? "Edit qty, hapus item yang batal, atau tambahkan produk lain sebelum deal final."
-    : "Detail pesanan final. Tidak ada perubahan yang dapat dilakukan.";
+    : isCancelled
+      ? "Pesanan dibatalkan/kedaluwarsa. Sesuaikan item lalu konfirmasi ulang."
+      : "Detail pesanan final. Tidak ada perubahan yang dapat dilakukan.";
+
   orderCustomerInputs.hidden = !isNew;
   orderCustomerSummary.hidden = isNew;
   if (isNew) {
@@ -342,17 +356,27 @@ function renderOrderDialog() {
     document.querySelector("#orderCustomerPhoneText").textContent = editingOrder.customer_phone || "-";
     document.querySelector("#orderNotesText").textContent = editingOrder.notes || "-";
   }
-  orderProductSearchSection.hidden = !canEdit;
-  confirmOrderButton.hidden = !canEdit;
-  cancelOrderButton.hidden = isNew || !canEdit;
-  confirmOrderButton.textContent = isNew ? "Simpan & Konfirmasi Pesanan" : "Setujui & Konfirmasi";
+
+  const cancelledNote = document.querySelector("#orderCancelledNote");
+  if (cancelledNote) {
+    cancelledNote.hidden = !isCancelled;
+    cancelledNote.innerHTML = isCancelled
+      ? "<b>Pesanan ini sebelumnya dibatalkan / kedaluwarsa.</b> Periksa kembali item dan qty sebelum konfirmasi ulang; stok akan dipotong saat konfirmasi."
+      : "";
+  }
+
+  orderProductSearchSection.hidden = !canEditItems;
+  confirmOrderButton.hidden = !canEditItems;
+  cancelOrderButton.hidden = isNew || !(isPending || isCompleted);
+  cancelOrderButton.textContent = isCompleted ? "Batalkan & Kembalikan Stok" : "Batalkan Pesanan";
+  confirmOrderButton.textContent = confirmButtonLabel(editingOrder);
   renderReservationStatus();
   renderOrderItems();
 }
 
 function renderOrderItems() {
   if (!editingOrder) return;
-  const canEdit = editingOrder.status === "pending";
+  const canEdit = editingOrder.status === "pending" || editingOrder.status === "cancelled";
   orderItemRows.innerHTML = editingOrder.items.map((item, index) => {
     const subtotal = item.price * item.qty;
     return `<tr data-index="${index}">
@@ -463,9 +487,12 @@ function addProductToOrder(product) {
 }
 
 // === Aksi final ===
-async function cancelOrder(order) {
+async function cancelOrder(order, {restoreStock = false} = {}) {
   if (!order) return;
-  if (!window.confirm(`Batalkan pesanan ${order.order_code || ""}? Stok produk tidak akan berubah.`)) return;
+  const confirmation = restoreStock
+    ? `Batalkan pesanan ${order.order_code || ""}? Stok gudang akan otomatis bertambah kembali sesuai daftar item pesanan.`
+    : `Batalkan pesanan ${order.order_code || ""}? Stok produk tidak akan berubah.`;
+  if (!window.confirm(confirmation)) return;
   try {
     await request(`${ORDERS_ENDPOINT}/${encodeURIComponent(order.id)}/cancel`, {method: "PATCH"});
     toast(`Pesanan ${order.order_code || ""} dibatalkan.`);
@@ -482,7 +509,7 @@ async function cancelOrder(order) {
 
 orderForm.addEventListener("submit", async event => {
   event.preventDefault();
-  if (!editingOrder || editingOrder.status !== "pending") return;
+  if (!editingOrder || !["pending", "cancelled"].includes(editingOrder.status)) return;
   clearOrderError();
   if (!editingOrder.items.length) {
     showOrderError("Tambahkan minimal satu item pesanan.");
@@ -544,7 +571,7 @@ orderForm.addEventListener("submit", async event => {
     showOrderError(error.message || "Pesanan gagal dikonfirmasi.");
   } finally {
     confirmOrderButton.disabled = false;
-    confirmOrderButton.textContent = editingOrder?.id ? "Setujui & Konfirmasi" : "Simpan & Konfirmasi Pesanan";
+    confirmOrderButton.textContent = confirmButtonLabel(editingOrder);
   }
 });
 
@@ -571,7 +598,8 @@ orderDialog.addEventListener("close", () => {
   }
 });
 cancelOrderButton.addEventListener("click", () => {
-  if (editingOrder?.id) cancelOrder({...editingOrder});
+  if (!editingOrder?.id) return;
+  cancelOrder({...editingOrder}, {restoreStock: editingOrder.status === "completed"});
 });
 
 orderItemRows.addEventListener("input", event => {
