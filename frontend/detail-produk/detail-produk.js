@@ -9,6 +9,8 @@ const SAMPLE_PRODUCTS = [
     wholesalePrice: 65000,
     wholesaleMin: 40,
     stockQty: 120,
+    reserved_stock: 5,
+    available_stock: 115,
     featured: true,
     description: "Semen Portland Komposit (PCC) resmi dari Semen Merah Putih dengan kekuatan tekan optimal untuk pengecoran beton, pasangan bata, plesteran, dan acian.",
     image: "../halaman.awal/assets/hero-semen.jpg",
@@ -69,6 +71,8 @@ const SAMPLE_PRODUCTS = [
     wholesalePrice: 615000,
     wholesaleMin: 10,
     stockQty: 18,
+    reserved_stock: 2,
+    available_stock: 16,
     featured: true,
     description: "Bata ringan AAC dengan ukuran presisi, bobot ringan sehingga mengurangi beban struktur bangunan, serta kedap panas dan suara.",
     image: "",
@@ -170,7 +174,10 @@ function renderDetail() {
   document.getElementById("breadcrumbCategory").textContent = product.category;
   document.getElementById("breadcrumbName").textContent = product.name;
 
-  const isReady = product.stockQty > 0;
+  const availableRaw = window.SharedUtils.availableStock(product);
+  const available = availableRaw == null ? Number(product.stockQty) || 0 : availableRaw;
+  const reserved = window.SharedUtils.reservedStock(product);
+  const isReady = available > 0;
   const mediaHtml = product.image
     ? `<img src="${product.image}" alt="${product.name}">`
     : `<div class="detail-media-placeholder" aria-hidden="true">🧱</div>`;
@@ -190,7 +197,8 @@ function renderDetail() {
     <div class="detail-info">
       <div class="badges">
         <span class="badge badge-cat">${product.category}</span>
-        <span class="badge ${isReady ? "badge-ready" : "badge-out"}">${isReady ? "Stok Ready" : "Stok Tidak Ada"}</span>
+        <span class="badge ${isReady ? "badge-ready" : "badge-out"}">${isReady ? `Tersedia ${available} ${product.unit}` : "Stok Tidak Ada"}</span>
+        ${reserved > 0 && isReady ? `<span class="badge badge-reserved">${reserved} dalam antrean konfirmasi</span>` : ""}
         ${product.featured ? '<span class="badge badge-featured">★ Produk Unggulan</span>' : ""}
       </div>
       <h1 class="detail-title">${product.name}</h1>
@@ -211,7 +219,7 @@ function renderDetail() {
       <div class="purchase-row">
         <div class="qty-control">
           <button type="button" id="qtyMinus" aria-label="Kurangi jumlah" ${isReady ? "" : "disabled"}>-</button>
-          <input type="number" id="qtyInput" value="1" min="1" aria-label="Jumlah beli" ${isReady ? "" : "disabled"}>
+          <input type="number" id="qtyInput" value="1" min="1" max="${Math.max(1, available)}" aria-label="Jumlah beli" ${isReady ? "" : "disabled"}>
           <button type="button" id="qtyPlus" aria-label="Tambah jumlah" ${isReady ? "" : "disabled"}>+</button>
         </div>
         <button class="button button-primary" type="button" id="addCartBtn" ${isReady ? "" : "disabled"}>
@@ -225,20 +233,34 @@ function renderDetail() {
   `;
 
   const qtyInput = document.getElementById("qtyInput");
+  const clampQty = value => Math.min(Math.max(1, available), Math.max(1, value));
   document.getElementById("qtyMinus")?.addEventListener("click", () => {
-    const val = Math.max(1, Number(qtyInput.value || 1) - 1);
-    qtyInput.value = val;
+    qtyInput.value = Math.max(1, Number(qtyInput.value || 1) - 1);
   });
   document.getElementById("qtyPlus")?.addEventListener("click", () => {
-    qtyInput.value = Math.max(1, Number(qtyInput.value || 1) + 1);
+    qtyInput.value = clampQty(Number(qtyInput.value || 1) + 1);
+  });
+  qtyInput?.addEventListener("change", () => {
+    qtyInput.value = clampQty(parseInt(qtyInput.value, 10) || 1);
   });
   document.getElementById("addCartBtn")?.addEventListener("click", () => {
     if (!isReady) return;
-    const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
+    const qty = clampQty(parseInt(qtyInput.value, 10) || 1);
     const cart = getCart();
     const existing = cart.find(item => item.id === product.id);
+    const alreadyInCart = existing ? Number(existing.qty || 0) : 0;
+    const allowed = Math.max(0, available - alreadyInCart);
+    if (allowed < 1) {
+      showToast("Jumlah di keranjang sudah mencapai batas stok tersedia.");
+      return;
+    }
+    const addQty = Math.min(qty, allowed);
     if (existing) {
-      existing.qty += qty;
+      existing.qty = alreadyInCart + addQty;
+      existing.availableStock = available;
+      existing.reservedStock = reserved;
+      existing.stock = Number(product.stockQty) || 0;
+      existing.inStock = true;
       showToast("Jumlah produk di keranjang diperbarui");
     } else {
       cart.push({
@@ -249,7 +271,10 @@ function renderDetail() {
         unit: product.unit,
         image: product.image,
         inStock: true,
-        qty
+        qty: addQty,
+        availableStock: available,
+        reservedStock: reserved,
+        stock: Number(product.stockQty) || 0
       });
       showToast("Produk berhasil ditambahkan ke keranjang");
     }

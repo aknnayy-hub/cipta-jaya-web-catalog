@@ -181,6 +181,17 @@ test("POST /api/orders/:id/confirm replaces items, reduces stock, and completes 
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   const {cookie} = await login(base);
 
+  // Perlindungan ganda: qty melebihi stok fisik ditolak sebelum stok dikurangi.
+  const overStock = await fetch(`${base}/api/orders/order-1/confirm`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", Cookie: cookie},
+    body: JSON.stringify({
+      items: [{product_id: "prod-1", qty: 11}]
+    })
+  });
+  assert.equal(overStock.status, 400);
+  assert.match((await overStock.json()).message, /Semen Test/);
+
   const response = await fetch(`${base}/api/orders/order-1/confirm`, {
     method: "POST",
     headers: {"Content-Type": "application/json", Cookie: cookie},

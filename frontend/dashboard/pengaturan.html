@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8ff">
+  <title>Pengaturan | Cipta Jaya</title>
+  <link rel="stylesheet" href="dashboard.css/dashboard.css">
+  <script src="/config.js"></script>
+  <script src="dashboard.java/pengaturan.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="dashboard.html" aria-label="Cipta Jaya Admin Portal">
+        <img src="../login/login&logo.assets/logo_cipta_jaya.png" alt="">
+        <span><b>CIPTA JAYA</b><small>Admin Portal</small></span>
+      </a>
+      <div class="staff"><div class="avatar avatar-staff">SG</div><span><b>Staff Gudang</b><small>Superadmin</small></span></div>
+      <nav class="side-nav" aria-label="Navigasi admin">
+        <a href="dashboard.html"><span>▤</span> Kelola Produk</a>
+        <a href="konfirmasi-pesanan.html"><span>▣</span> Konfirmasi Pesanan <b class="nav-badge" id="pendingOrderBadge" hidden>0</b></a>
+        <a class="active" href="pengaturan.html"><span>⚙</span> Pengaturan</a>
+      </nav>
+      <a class="logout" href="../login/login.html" data-logout><span>⇥</span> Keluar Sistem</a>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="menu-button" id="menuButton" aria-label="Buka menu" aria-expanded="false">☰</button>
+        <label class="global-search"><span>⌕</span><input id="globalSearch" type="search" placeholder="Cari username admin..." aria-label="Cari admin"></label>
+        <div class="top-actions"><a href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer" class="whatsapp"><span>▤</span> CS WhatsApp</a><span class="top-divider"></span><div class="user"><div class="avatar">BP</div><span><b>Budi P.</b><small>Staf Toko</small></span></div><a class="exit" href="../login/login.html" data-logout>⇥ <span>Keluar</span></a></div>
+      </header>
+
+      <section class="content">
+        <div class="page-heading">
+          <div>
+            <div class="title-line"><h1>Pengaturan</h1><span class="store-pill"><i></i> Toko Cipta Jaya</span></div>
+            <p>Atur batas waktu kunci stok pesanan dan kelola kredensial akun admin.</p>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <section class="table-card settings-card" aria-labelledby="reservationTitle">
+            <div class="settings-card-body">
+              <h2 id="reservationTitle">Pengaturan Kunci Stok (Soft-Reserve)</h2>
+              <p>Pesanan berstatus <b>pending</b> mengunci stok sementara selama batas waktu ini. Setelah waktu habis, stok otomatis tersedia kembali sampai pesanan dikonfirmasi admin.</p>
+              <form class="settings-form" id="reservationForm">
+                <label for="reservationHours">Batas Waktu Kunci Stok (Jam)</label>
+                <input id="reservationHours" name="reservation_hours" type="number" min="1" max="168" step="1" inputmode="numeric" required>
+                <div class="settings-help">Contoh: 24 jam berarti stok pesanan pending dikunci selama 24 jam sejak pesanan dibuat. Nilai yang diizinkan 1–168 jam.</div>
+                <button class="primary-button" type="submit">Simpan Pengaturan</button>
+              </form>
+            </div>
+          </section>
+
+          <section class="table-card settings-card" aria-labelledby="adminUsersTitle">
+            <div class="settings-card-body">
+              <h2 id="adminUsersTitle">Manajemen Kredensial Admin</h2>
+              <p>Tambahkan akun admin baru atau perbarui akun yang sudah ada. Password selalu disimpan sebagai hash bcrypt.</p>
+              <form class="settings-form" id="adminForm">
+                <div class="form-grid">
+                  <label>Username<input id="newAdminUsername" maxlength="80" placeholder="Minimal 3 karakter" autocomplete="off"></label>
+                  <label>Password<input id="newAdminPassword" type="password" minlength="6" placeholder="Minimal 6 karakter" autocomplete="new-password"></label>
+                </div>
+                <div class="form-error" id="adminFormError" role="alert" hidden></div>
+                <button class="primary-button" type="submit">Tambah Admin</button>
+              </form>
+            </div>
+            <div class="table-scroll admin-users-wrap">
+              <table class="admin-users-table">
+                <thead><tr><th>Username</th><th>Dibuat Pada</th><th>Aksi</th></tr></thead>
+                <tbody id="adminRows"></tbody>
+              </table>
+              <div class="empty-state" id="adminEmpty" hidden>Belum ada akun admin.</div>
+            </div>
+            <footer class="table-footer"><span id="adminCount">0 akun admin</span></footer>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+
+  <dialog class="product-dialog" id="adminDialog" aria-labelledby="adminDialogTitle">
+    <form id="adminEditForm">
+      <div class="dialog-heading">
+        <div><h2 id="adminDialogTitle">Edit Akun Admin</h2><p>Ubah username atau reset password akun.</p></div>
+        <button type="button" class="close-dialog" id="closeAdminDialog" aria-label="Tutup">×</button>
+      </div>
+      <input type="hidden" id="editAdminId">
+      <label>Username<input id="editUsername" maxlength="80" required></label>
+      <label>Password baru (opsional)<input id="editPassword" type="password" minlength="6" placeholder="Kosongkan jika tidak diubah" autocomplete="new-password"></label>
+      <p class="settings-dialog-note">Kosongkan password jika hanya ingin mengubah username.</p>
+      <div class="form-error" id="adminDialogError" role="alert" hidden></div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" id="cancelAdminEdit">Batal</button>
+        <button type="submit" class="primary-button">Simpan Perubahan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

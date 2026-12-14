@@ -28,8 +28,21 @@ function showToast(message) {
 
 function updateQty(index, newQty) {
   const cart = getCart();
-  if (!cart[index]) return;
-  cart[index].qty = Math.max(1, parseInt(newQty, 10) || 1);
+  const item = cart[index];
+  if (!item) return;
+  let qty = Math.max(1, parseInt(newQty, 10) || 1);
+  // Batasi qty ke stok tersedia (available_stock ?? stock) bila diketahui.
+  const maxStock = window.SharedUtils?.availableStock?.(item);
+  if (maxStock != null) {
+    if (maxStock < 1) {
+      showToast(`Stok tersedia ${item.name} habis. Harap hapus item dari keranjang.`);
+      qty = 1;
+    } else if (qty > maxStock) {
+      qty = maxStock;
+      showToast(`Jumlah ${item.name} dibatasi ${maxStock} ${item.unit || "pcs"} sesuai stok tersedia.`);
+    }
+  }
+  item.qty = qty;
   saveCart(cart);
 }
 
@@ -99,9 +112,14 @@ function renderCart() {
     const thumb = item.image
       ? `<img src="${item.image}" alt="${item.name}">`
       : `<span aria-hidden="true">🧱</span>`;
-    const stockWarn = item.inStock === false
+    const maxStock = window.SharedUtils?.availableStock?.(item);
+    const reserved = window.SharedUtils?.reservedStock?.(item) || 0;
+    const stockWarn = item.inStock === false || (maxStock != null && maxStock < 1)
       ? `<span class="item-stock-warn">Stok Tidak Ada — harap hapus</span>`
       : "";
+    const stockInfo = maxStock == null
+      ? ""
+      : `<div class="item-stock-info">Tersedia: ${maxStock} ${item.unit || "pcs"}${reserved > 0 ? ` (${reserved} dalam antrean konfirmasi)` : ""}</div>`;
 
     return `
       <article class="cart-item">
@@ -111,6 +129,7 @@ function renderCart() {
           <div class="item-meta">${item.category || "Material"} &bull; Satuan: ${item.unit || "pcs"}</div>
           <div class="item-price">${formatRupiah(item.price)} / ${item.unit || "pcs"}</div>
           ${stockWarn}
+          ${stockInfo}
         </div>
         <div class="item-controls">
           <div class="qty-box">
@@ -161,6 +180,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const outItem = cart.find(item => item.inStock === false);
     if (outItem) {
       showToast(`Produk "${outItem.name}" stoknya habis, harap hapus dari keranjang`);
+      return;
+    }
+    const overItem = cart.find(item => {
+      const maxStock = window.SharedUtils?.availableStock?.(item);
+      return maxStock != null && Number(item.qty) > maxStock;
+    });
+    if (overItem) {
+      const maxStock = window.SharedUtils.availableStock(overItem);
+      showToast(`Jumlah ${overItem.name} melebihi stok tersedia (${maxStock}).`);
       return;
     }
     const nameInput = document.getElementById("customerName");

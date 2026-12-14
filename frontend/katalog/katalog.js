@@ -123,6 +123,9 @@ let products = [];                 // sumber data aktif (dari API, atau SAMPLE_P
 let activeProduct = null;        // produk yang sedang ditampilkan di Modal Quick View
 
 function mapProduct(p) {
+  const available = window.SharedUtils.availableStock(p);
+  const reserved = window.SharedUtils.reservedStock(p);
+  const physical = Number(p.stock ?? p.stockQty ?? p.stock_qty) || 0;
   return {
     id: p.id,
     name: p.name,
@@ -132,7 +135,11 @@ function mapProduct(p) {
     unit: p.unit || "pcs",
     wholesalePrice: p.wholesalePrice == null ? null : Number(p.wholesalePrice),
     wholesaleMin: p.wholesaleMin == null ? null : Number(p.wholesaleMin),
-    stockQty: Number(p.stockQty ?? p.stock_qty) || 0,
+    // Stok tersedia dipakai untuk cek habis & batas keranjang.
+    stockQty: available ?? physical,
+    availableStock: available ?? physical,
+    reservedStock: reserved,
+    stock: physical,
     status: p.status || "Dipublikasikan",
     published: p.published == null ? true : Boolean(p.published),
     archived: Boolean(p.archived),
@@ -232,6 +239,10 @@ function addToCart(product, qty = 1) {
     existing.qty = totalQty;
     existing.price = price;                    // perbarui harga efektif (grosir) sesuai total qty
     existing.basePrice = Number(product.price) || 0;
+    existing.availableStock = maxStock;
+    existing.reservedStock = Number(product.reservedStock) || 0;
+    existing.stock = Number(product.stock) || 0;
+    existing.inStock = maxStock > 0;
     showToast("Jumlah produk di keranjang diperbarui");
   } else {
     cart.push({
@@ -246,7 +257,10 @@ function addToCart(product, qty = 1) {
       qty: totalQty,
       sku: product.sku || "",
       wholesalePrice: product.wholesalePrice ?? null,
-      wholesaleMin: product.wholesaleMin ?? null
+      wholesaleMin: product.wholesaleMin ?? null,
+      availableStock: maxStock,
+      reservedStock: Number(product.reservedStock) || 0,
+      stock: Number(product.stock) || 0
     });
     showToast("Produk berhasil ditambahkan ke keranjang");
   }
@@ -317,6 +331,9 @@ function renderProducts() {
     const wholesaleHtml = p.wholesalePrice
       ? `<div class="card-wholesale">Grosir ${formatRupiah(p.wholesalePrice)} (min. ${p.wholesaleMin} ${p.unit})</div>`
       : "";
+    const reservationHtml = p.reservedStock > 0 && p.availableStock > 0
+      ? `<div class="card-reservation">Tersedia ${p.availableStock} ${p.unit} (${p.reservedStock} dalam antrean konfirmasi)</div>`
+      : "";
 
     return `
       <article class="product-card ${isReady ? "" : "is-out-of-stock"}" data-id="${p.id}">
@@ -329,6 +346,7 @@ function renderProducts() {
           <div class="card-price-wrap">
             <div class="card-price">${formatRupiah(p.price)} <small>/ ${p.unit}</small></div>
             ${wholesaleHtml}
+            ${reservationHtml}
           </div>
           <div class="card-actions">
             <button class="button button-outline" type="button" data-open="${p.id}">Lihat Detail</button>
@@ -509,10 +527,12 @@ function openQuickView(id) {
   // Status stok real-time.
   const stockEl = document.getElementById("qvStock");
   if (stockEl) {
+    const reserved = Number(product.reservedStock) || 0;
     stockEl.classList.toggle("ready", inStock);
     stockEl.classList.toggle("out", !inStock);
     stockEl.textContent = inStock
       ? "Tersedia: " + stock.toLocaleString("id-ID") + " " + unit
+        + (reserved > 0 ? ` (${reserved} dalam antrean konfirmasi)` : "")
       : "Stok Habis";
   }
 

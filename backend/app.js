@@ -41,8 +41,89 @@ function toIsoDate(value) {
 const ORDER_STATUSES = new Set(["pending", "completed", "cancelled"]);
 const ORDER_CODE_ATTEMPTS = 100;
 
+// === Soft-reserve pesanan pending (time-limited) ===
+const DEFAULT_RESERVATION_HOURS = 24;
+const RESERVATION_HOURS_MIN = 1;
+const RESERVATION_HOURS_MAX = 168;
+const RESERVATION_SETTING_KEY = "reservation_hours";
+
+// === Kredensial admin ===
+const ADMIN_USERNAME_MIN = 3;
+const ADMIN_USERNAME_MAX = 80;
+const ADMIN_PASSWORD_MIN = 6;
+const BCRYPT_ROUNDS = 12;
+
 function httpError(status, message) {
   return Object.assign(new Error(message), {status});
+}
+
+// === Pengaturan aplikasi (app_settings) ===
+// Dibuat saat startup server atau saat endpoint pengaturan dipanggil.
+async function ensureAppSettings(pool) {
+  await pool.execute(
+    `CREATE TABLE IF NOT EXISTS app_settings (
+       setting_key VARCHAR(64) NOT NULL,
+       setting_value VARCHAR(255) NOT NULL,
+       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+       PRIMARY KEY (setting_key)
+     ) ENGINE=InnoDB`
+  );
+  await pool.execute(
+    "INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)",
+    [RESERVATION_SETTING_KEY, String(DEFAULT_RESERVATION_HOURS)]
+  );
+}
+
+// Baca reservation_hours; fallback ke default bila tabel belum dibuat.
+async function getReservationHours(executor) {
+  try {
+    const [rows] = await executor.execute(
+      "SELECT setting_value FROM app_settings WHERE setting_key = ? LIMIT 1",
+      [RESERVATION_SETTING_KEY]
+    );
+    const value = Number.parseInt(rows?.[0]?.setting_value, 10);
+    if (Number.isInteger(value) && value >= RESERVATION_HOURS_MIN && value <= RESERVATION_HOURS_MAX) {
+      return value;
+    }
+  } catch (error) {
+    if (error.code !== "ER_NO_SUCH_TABLE") throw error;
+  }
+  return DEFAULT_RESERVATION_HOURS;
+}
+
+// === Validasi kredensial admin (hash: bcryptjs, sama dengan login) ===
+function validateAdminUsername(value) {
+  const username = String(value ?? "").trim();
+  if (username.length < ADMIN_USERNAME_MIN) {
+    return {error: `Username wajib diisi minimal ${ADMIN_USERNAME_MIN} karakter.`};
+  }
+  if (username.length > ADMIN_USERNAME_MAX) {
+    return {error: `Username maksimal ${ADMIN_USERNAME_MAX} karakter.`};
+  }
+  return {username};
+}
+
+function validateAdminPassword(value, {optional = false} = {}) {
+  const password = String(value ?? "");
+  if (!password) {
+    return optional ? {password: null} : {error: `Password wajib diisi minimal ${ADMIN_PASSWORD_MIN} karakter.`};
+  }
+  if (password.length < ADMIN_PASSWORD_MIN) {
+    return {error: `Password wajib diisi minimal ${ADMIN_PASSWORD_MIN} karakter.`};
+  }
+  return {password};
+}
+
+// Jangan pernah menyertakan password_hash pada response.
+function adminUserView(row) {
+  return {id: row.id, username: row.username, created_at: row.created_at};
+}
+
+async function findAdminByUsername(pool, username, excludeId = null) {
+  const [rows] = excludeId === null
+    ? await pool.execute("SELECT id FROM admins WHERE username = ? LIMIT 1", [username])
+    : await pool.execute("SELECT id FROM admins WHERE username = ? AND id <> ? LIMIT 1", [username, String(excludeId)]);
+  return rows.length > 0;
 }
 
 // Format kode pesanan: CJ-XXXX (4 digit). Unik dijaga oleh UNIQUE KEY di MySQL
@@ -125,6 +206,23 @@ async function lockProductsForConfirmation(connection, finalItems) {
   );
 }
 
+// Perlindungan ganda: stok fisik harus cukup untuk total qty per produk
+// sebelum stok dikurangi dan pesanan menjadi completed.
+function assertConfirmedStockAvailable(finalItems, productMap) {
+  const qtyByProduct = new Map();
+  for (const item of finalItems) {
+    qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.qty);
+  }
+  for (const [productId, qty] of qtyByProduct) {
+    const product = productMap.get(productId);
+    if (!product) continue;
+    const stock = Number(product.stock_qty) || 0;
+    if (stock < qty) {
+      throw httpError(400, `Stok ${product.name} tidak mencukupi. Sisa stok: ${stock}.`);
+    }
+  }
+}
+
 // Lengkapi nama/harga item final dari produk, hitung subtotal, lalu total.
 function validateConfirmedOrderItems(finalItems, productMap) {
   for (const item of finalItems) {
@@ -137,6 +235,7 @@ function validateConfirmedOrderItems(finalItems, productMap) {
       throw httpError(400, "Subtotal item pesanan tidak valid.");
     }
   }
+  assertConfirmedStockAvailable(finalItems, productMap);
   let total = 0;
   for (const item of finalItems) {
     total += item.subtotal;
@@ -223,7 +322,47 @@ function parseConfirmItems(input) {
   });
 }
 
+// Subquery reservasi aktif: qty item dari pesanan pending yang belum kedaluwarsa.
+function reservedStockJoinSql() {
+  return `LEFT JOIN (
+    SELECT oi.product_id, SUM(oi.qty) AS reserved_qty
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id
+    WHERE o.status = 'pending'
+      AND o.created_at >= NOW() - INTERVAL ? HOUR
+    GROUP BY oi.product_id
+  ) r ON r.product_id = p.id`;
+}
+
+async function getReservedStockByProduct(executor, productIds, reservationHours) {
+  if (!productIds.length) return new Map();
+  const placeholders = productIds.map(() => "?").join(",");
+  const [rows] = await executor.execute(
+    `SELECT oi.product_id, SUM(oi.qty) AS reserved_qty
+     FROM order_items oi
+     JOIN orders o ON o.id = oi.order_id
+     WHERE oi.product_id IN (${placeholders})
+       AND o.status = 'pending'
+       AND o.created_at >= NOW() - INTERVAL ? HOUR
+     GROUP BY oi.product_id`,
+    [...productIds, reservationHours]
+  );
+  return new Map(
+    (Array.isArray(rows) ? rows : []).map(row => [String(row.product_id), Number(row.reserved_qty) || 0])
+  );
+}
+
+function productStockView(row) {
+  const stock = Number(row.stock_qty) || 0;
+  const reserved = Number(row.reserved_stock) || 0;
+  const available = row.available_stock == null
+    ? Math.max(0, stock - reserved)
+    : Math.max(0, Number(row.available_stock) || 0);
+  return {stock, reserved, available};
+}
+
 function productView(row) {
+  const {stock, reserved, available} = productStockView(row);
   return {
     id: row.id,
     name: row.name,
@@ -234,9 +373,14 @@ function productView(row) {
     wholesalePrice: row.wholesale_price == null ? null : Number(row.wholesale_price),
     wholesaleMin: row.wholesale_min == null ? null : Number(row.wholesale_min),
     unit: row.unit,
-    stockQty: Number(row.stock_qty),
-    inStock: Number(row.stock_qty) > 0,
-    stockStatus: Number(row.stock_qty) > 0 ? "ready" : "out_of_stock",
+    stockQty: stock,
+    stock,
+    reservedStock: reserved,
+    reserved_stock: reserved,
+    availableStock: available,
+    available_stock: available,
+    inStock: available > 0,
+    stockStatus: available > 0 ? "ready" : "out_of_stock",
     image: row.image || "",
     gallery: row.gallery || [],
     benefits: row.benefits || [],
@@ -615,6 +759,131 @@ function createApp({pool, sessionStore, env = process.env}) {
     });
   });
 
+  // === Pengaturan aplikasi (admin) ===
+  app.get("/api/admin/settings", requireAdmin, async (req, res, next) => {
+    try {
+      await ensureAppSettings(pool);
+      res.json({reservation_hours: await getReservationHours(pool)});
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.put("/api/admin/settings", requireAdmin, async (req, res, next) => {
+    const raw = req.body?.reservation_hours;
+    const value = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")
+      ? Number(raw)
+      : Number.NaN;
+    if (!Number.isInteger(value) || value < RESERVATION_HOURS_MIN || value > RESERVATION_HOURS_MAX) {
+      return res.status(400).json({message: "reservation_hours harus bilangan bulat antara 1 sampai 168 jam."});
+    }
+    try {
+      await ensureAppSettings(pool);
+      await pool.execute(
+        `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = ?`,
+        [RESERVATION_SETTING_KEY, String(value), String(value)]
+      );
+      res.json({reservation_hours: value});
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // === Pengelolaan kredensial admin ===
+  app.get("/api/admin/users", requireAdmin, async (req, res, next) => {
+    try {
+      const [rows] = await pool.execute("SELECT id, username, created_at FROM admins ORDER BY id ASC");
+      res.json({data: (Array.isArray(rows) ? rows : []).map(adminUserView)});
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/admin/users", requireAdmin, async (req, res, next) => {
+    const usernameResult = validateAdminUsername(req.body?.username);
+    if (usernameResult.error) return res.status(400).json({message: usernameResult.error, field: "username"});
+    const passwordResult = validateAdminPassword(req.body?.password);
+    if (passwordResult.error) return res.status(400).json({message: passwordResult.error, field: "password"});
+    try {
+      if (await findAdminByUsername(pool, usernameResult.username)) {
+        return res.status(400).json({message: "Username sudah digunakan oleh admin lain.", field: "username"});
+      }
+      const passwordHash = await bcrypt.hash(passwordResult.password, BCRYPT_ROUNDS);
+      await pool.execute(
+        "INSERT INTO admins (username, password_hash, display_name) VALUES (?, ?, ?)",
+        [usernameResult.username, passwordHash, usernameResult.username]
+      );
+      const [rows] = await pool.execute("SELECT id, username, created_at FROM admins WHERE username = ? LIMIT 1", [usernameResult.username]);
+      res.status(201).json({data: adminUserView(rows[0])});
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY") {
+        return res.status(400).json({message: "Username sudah digunakan oleh admin lain.", field: "username"});
+      }
+      next(error);
+    }
+  });
+
+  app.put("/api/admin/users/:id", requireAdmin, async (req, res, next) => {
+    const id = String(req.params.id);
+    let username = null;
+    if (req.body?.username !== undefined && req.body?.username !== null) {
+      const usernameResult = validateAdminUsername(req.body.username);
+      if (usernameResult.error) return res.status(400).json({message: usernameResult.error, field: "username"});
+      username = usernameResult.username;
+    }
+    const passwordResult = validateAdminPassword(req.body?.password, {optional: true});
+    if (passwordResult.error) return res.status(400).json({message: passwordResult.error, field: "password"});
+    try {
+      const [existingRows] = await pool.execute("SELECT id, username, created_at FROM admins WHERE id = ? LIMIT 1", [id]);
+      if (!Array.isArray(existingRows) || !existingRows.length) {
+        return res.status(404).json({message: "Admin tidak ditemukan."});
+      }
+      if (username !== null && await findAdminByUsername(pool, username, id)) {
+        return res.status(400).json({message: "Username sudah digunakan oleh admin lain.", field: "username"});
+      }
+      const fields = [];
+      const values = [];
+      if (username !== null) {
+        fields.push("username = ?");
+        values.push(username);
+      }
+      if (passwordResult.password !== null) {
+        fields.push("password_hash = ?");
+        values.push(await bcrypt.hash(passwordResult.password, BCRYPT_ROUNDS));
+      }
+      if (fields.length) {
+        await pool.execute(`UPDATE admins SET ${fields.join(", ")} WHERE id = ?`, [...values, id]);
+      }
+      const [rows] = await pool.execute("SELECT id, username, created_at FROM admins WHERE id = ? LIMIT 1", [id]);
+      res.json({data: adminUserView(rows[0])});
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY") {
+        return res.status(400).json({message: "Username sudah digunakan oleh admin lain.", field: "username"});
+      }
+      next(error);
+    }
+  });
+
+  app.delete("/api/admin/users/:id", requireAdmin, async (req, res, next) => {
+    const id = String(req.params.id);
+    try {
+      const [rows] = await pool.execute("SELECT id FROM admins WHERE id = ? LIMIT 1", [id]);
+      if (!Array.isArray(rows) || !rows.length) return res.status(404).json({message: "Admin tidak ditemukan."});
+      const [countRows] = await pool.execute("SELECT COUNT(*) AS total FROM admins");
+      const total = Number(countRows?.[0]?.total || 0);
+      if (total <= 1) {
+        return res.status(400).json({message: "Tidak dapat menghapus admin terakhir."});
+      }
+      if (String(req.session.user?.id) === id) {
+        return res.status(400).json({message: "Tidak dapat menghapus akun sendiri yang sedang aktif."});
+      }
+      await pool.execute("DELETE FROM admins WHERE id = ?", [id]);
+      res.json({message: "Admin berhasil dihapus.", id});
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/api/products", async (req, res, next) => {
     const conditions = ["p.published = 1", "p.archived = 0", "p.deleted_at IS NULL"];
     const values = [];
@@ -650,8 +919,16 @@ function createApp({pool, sessionStore, env = process.env}) {
     const limit = Math.min(500, Math.max(1, Number.parseInt(req.query.limit, 10) || 500));
     const where = conditions.join(" AND ");
     try {
+      const reservationHours = await getReservationHours(pool);
       const [[rows], [[countRow]], [categoryRows], [[updatedRow]], [[publishedCount]]] = await Promise.all([
-        pool.execute(`SELECT p.* FROM products p WHERE ${where} ORDER BY ${sort} LIMIT ?`, [...values, limit]),
+        pool.execute(
+          `SELECT p.*, COALESCE(r.reserved_qty, 0) AS reserved_stock,
+             GREATEST(0, CAST(p.stock_qty AS SIGNED) - COALESCE(r.reserved_qty, 0)) AS available_stock
+           FROM products p
+           ${reservedStockJoinSql()}
+           WHERE ${where} ORDER BY ${sort} LIMIT ?`,
+          [reservationHours, ...values, limit]
+        ),
         pool.execute(`SELECT COUNT(*) AS total FROM products p WHERE ${where}`, values),
         pool.execute(
           "SELECT category, COUNT(*) AS total FROM products WHERE published = 1 AND archived = 0 AND deleted_at IS NULL GROUP BY category"
@@ -673,9 +950,14 @@ function createApp({pool, sessionStore, env = process.env}) {
   });
   app.get("/api/products/:id", async (req, res, next) => {
     try {
+      const reservationHours = await getReservationHours(pool);
       const [rows] = await pool.execute(
-        "SELECT p.* FROM products p WHERE p.id = ? AND p.published = 1 AND p.archived = 0 AND p.deleted_at IS NULL LIMIT 1",
-        [String(req.params.id)]
+        `SELECT p.*, COALESCE(r.reserved_qty, 0) AS reserved_stock,
+           GREATEST(0, CAST(p.stock_qty AS SIGNED) - COALESCE(r.reserved_qty, 0)) AS available_stock
+         FROM products p
+         ${reservedStockJoinSql()}
+         WHERE p.id = ? AND p.published = 1 AND p.archived = 0 AND p.deleted_at IS NULL LIMIT 1`,
+        [reservationHours, String(req.params.id)]
       );
       if (!rows.length) return res.status(404).json({message: "Produk tidak ditemukan."});
       res.json({data: productView(rows[0])});
@@ -1006,12 +1288,17 @@ function createApp({pool, sessionStore, env = process.env}) {
       if (!Array.isArray(products) || products.length !== ids.length) {
         throw httpError(409, "Satu atau beberapa produk sudah tidak tersedia.");
       }
+      // Reservasi aktif milik pesanan pending lain (time-limited).
+      const reservationHours = await getReservationHours(connection);
+      const reservedByProduct = await getReservedStockByProduct(connection, ids, reservationHours);
       let total = 0;
       const orderItems = products.map(product => {
         const qty = quantities.get(product.id);
-        const stockQty = Number(product.stock_qty);
-        if (Number.isFinite(stockQty) && qty > stockQty) {
-          throw httpError(409, `Stok ${product.name} tidak mencukupi.`);
+        const stockQty = Number(product.stock_qty) || 0;
+        const reservedQty = reservedByProduct.get(String(product.id)) || 0;
+        const availableStock = Math.max(0, stockQty - reservedQty);
+        if (qty > availableStock) {
+          throw httpError(400, `Stok ${product.name} tidak mencukupi. Sisa stok tersedia: ${availableStock}.`);
         }
         const price = product.wholesale_price != null && qty >= Number(product.wholesale_min)
           ? Number(product.wholesale_price)
@@ -1261,6 +1548,10 @@ function createApp({pool, sessionStore, env = process.env}) {
     if (req.session.user?.role !== "admin") return res.redirect("/login/login.html");
     res.sendFile(path.join(FRONTEND_ROOT, "dashboard", "konfirmasi-pesanan.html"));
   });
+  app.get("/dashboard/pengaturan.html", (req, res) => {
+    if (req.session.user?.role !== "admin") return res.redirect("/login/login.html");
+    res.sendFile(path.join(FRONTEND_ROOT, "dashboard", "pengaturan.html"));
+  });
   // Sajikan folder uploads dan halaman.awal sebagai file statis
   app.use("/uploads", express.static(UPLOADS_ROOT, {index: false}));
   app.use(express.static(path.join(FRONTEND_ROOT, "halaman.awal"), {index: false}));
@@ -1288,5 +1579,6 @@ module.exports = {
   deleteProductPermanently,
   purgeExpiredDeletedProducts,
   collectProductPhotoPaths,
-  resolveProductPhotoPath
+  resolveProductPhotoPath,
+  ensureAppSettings
 };

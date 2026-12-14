@@ -90,6 +90,17 @@ CREATE TABLE IF NOT EXISTS sessions (
   KEY idx_sessions_expires (expires)
 ) ENGINE=InnoDB;
 
+-- Pengaturan aplikasi (mis. reservation_hours untuk soft-reserve pesanan).
+CREATE TABLE IF NOT EXISTS app_settings (
+  setting_key VARCHAR(64) NOT NULL,
+  setting_value VARCHAR(255) NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (setting_key)
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO app_settings (setting_key, setting_value)
+VALUES ('reservation_hours', '24');
+
 -- Catatan migrasi:
 -- CREATE TABLE IF NOT EXISTS tidak mengubah tabel yang sudah ada. Jika database
 -- lama masih memakai skema orders/order_items sebelumnya, backup data terlebih
