@@ -165,6 +165,25 @@ test("admin login creates a session used to protect dashboard and product APIs",
 
   const profile = await fetch(`${baseUrl}/api/admin/me`, {headers: {Cookie: cookie}});
   assert.equal((await profile.json()).user.username, "test-admin");
+
+  // Pengaturan reservation_hours: baca, validasi, simpan.
+  const settings = await fetch(`${baseUrl}/api/admin/settings`, {headers: {Cookie: cookie}});
+  assert.equal(settings.status, 200);
+  assert.equal((await settings.json()).reservation_hours, 24);
+  const invalidSettings = await fetch(`${baseUrl}/api/admin/settings`, {
+    method: "PUT",
+    headers: {"Content-Type": "application/json", Cookie: cookie},
+    body: JSON.stringify({reservation_hours: 0})
+  });
+  assert.equal(invalidSettings.status, 400);
+  const savedSettings = await fetch(`${baseUrl}/api/admin/settings`, {
+    method: "PUT",
+    headers: {"Content-Type": "application/json", Cookie: cookie},
+    body: JSON.stringify({reservation_hours: 48})
+  });
+  assert.equal(savedSettings.status, 200);
+  assert.equal((await savedSettings.json()).reservation_hours, 48);
+
   const logout = await fetch(`${baseUrl}/api/admin/logout`, {
     method: "POST",
     headers: {Cookie: cookie}
@@ -480,6 +499,10 @@ test("checkout stores a pending order without reducing stock and uses the wholes
       items: [{productId: "11111111-1111-4111-8111-111111111111", quantity: 21}]
     })
   });
-  assert.equal(outOfStock.status, 409);
+  // Spesifikasi soft-reserve: stok tidak cukup -> 400 + sisa stok tersedia.
+  assert.equal(outOfStock.status, 400);
+  const outPayload = await outOfStock.json();
+  assert.match(outPayload.message, /Semen Test/);
+  assert.match(outPayload.message, /Sisa stok tersedia: 20/);
   assert.equal(pool.savedOrders.length, 1);
 });

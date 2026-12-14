@@ -12,6 +12,7 @@
 require("dotenv").config();
 
 const mysql = require("mysql2/promise");
+const {ensureAppSettings} = require("./app");
 
 const ORDERS_DDL = `
 CREATE TABLE orders (
@@ -144,7 +145,8 @@ async function simulateInsertSelect(connection) {
     await connection.query("DROP TABLE IF EXISTS orders");
     await connection.query(ORDERS_DDL);
     await connection.query(ORDER_ITEMS_DDL);
-    console.log("Tabel orders & order_items dibuat ulang sesuai schema.");
+    await ensureAppSettings(connection);
+    console.log("Tabel orders, order_items & app_settings siap.");
 
     const [ordersColumns] = await connection.query("SHOW COLUMNS FROM orders");
     const [itemColumns] = await connection.query("SHOW COLUMNS FROM order_items");

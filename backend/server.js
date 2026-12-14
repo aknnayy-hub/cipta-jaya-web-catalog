@@ -1,7 +1,7 @@
 require("dotenv").config();
 
 const {createPool} = require("./db");
-const {createApp, purgeExpiredDeletedProducts} = require("./app");
+const {createApp, purgeExpiredDeletedProducts, ensureAppSettings} = require("./app");
 const {MySQLSessionStore} = require("./session-store");
 
 const required = ["SESSION_SECRET", "DB_NAME", "DB_USER"];
@@ -38,12 +38,23 @@ async function runTrashPurge() {
   }
 }
 
-app.listen(port, host, () => {
-  console.log(`Cipta Jaya berjalan di http://${host}:${port}`);
-  // Jalankan sekali saat server start...
-  runTrashPurge();
-});
+async function startServer() {
+  // Pastikan app_settings + reservation_hours tersedia sebelum melayani request.
+  try {
+    await ensureAppSettings(pool);
+  } catch (error) {
+    console.error("Gagal menyiapkan tabel app_settings:", error.message);
+  }
 
-// ...lalu berulang setiap 24 jam.
-const trashPurgeTimer = setInterval(runTrashPurge, TRASH_PURGE_INTERVAL_MS);
-trashPurgeTimer.unref();
+  app.listen(port, host, () => {
+    console.log(`Cipta Jaya berjalan di http://${host}:${port}`);
+    // Jalankan sekali saat server start...
+    runTrashPurge();
+  });
+
+  // ...lalu berulang setiap 24 jam.
+  const trashPurgeTimer = setInterval(runTrashPurge, TRASH_PURGE_INTERVAL_MS);
+  trashPurgeTimer.unref();
+}
+
+startServer();

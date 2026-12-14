@@ -63,10 +63,11 @@ yang sesuai.
 - `PATCH /api/orders/:id/cancel` (admin; status `cancelled`, stok tidak berubah)
 - `POST /api/orders/checkout-intent` (alias lama untuk `POST /api/orders`)
 
-Dashboard admin tersedia di `/dashboard/dashboard.html` (Kelola Produk) dan
+Dashboard admin tersedia di `/dashboard/dashboard.html` (Kelola Produk),
 `/dashboard/konfirmasi-pesanan.html` (Konfirmasi Pesanan: edit item final,
-live search produk, potong stok, atau batalkan pesanan). Keduanya memerlukan
-sesi admin.
+live search produk, potong stok, atau batalkan pesanan), dan
+`/dashboard/pengaturan.html` (kunci stok soft-reserve serta kredensial admin).
+Ketiganya memerlukan sesi admin.
 
 Semua endpoint pengelolaan produk memerlukan sesi admin. Cookie sesi `HttpOnly`,
 `SameSite=Lax`, tersimpan di MySQL; login dan checkout memiliki rate limit.
