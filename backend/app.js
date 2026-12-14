@@ -91,6 +91,16 @@ async function getReservationHours(executor) {
   return DEFAULT_RESERVATION_HOURS;
 }
 
+// Lazy expiration: pesanan pending yang melewati reservation_hours
+// dipindahkan ke cancelled agar tidak menumpuk di antrean konfirmasi.
+async function syncExpiredOrders(executor, reservationHours) {
+  await executor.execute(
+    `UPDATE orders SET status = 'cancelled'
+     WHERE status = 'pending' AND created_at < NOW() - INTERVAL ? HOUR`,
+    [reservationHours]
+  );
+}
+
 // === Validasi kredensial admin (hash: bcryptjs, sama dengan login) ===
 function validateAdminUsername(value) {
   const username = String(value ?? "").trim();
@@ -222,7 +232,7 @@ async function lockProductsForConfirmation(connection, finalItems) {
   const productIds = [...new Set(finalItems.map(item => item.productId))];
   const placeholders = productIds.map(() => "?").join(",");
   const [products] = await connection.execute(
-    `SELECT id, name, price, stock_qty FROM products
+    `SELECT id, name, price, stock_qty, deleted_at FROM products
      WHERE id IN (${placeholders}) FOR UPDATE`,
     productIds
   );
@@ -252,7 +262,10 @@ function assertConfirmedStockAvailable(finalItems, productMap) {
 function validateConfirmedOrderItems(finalItems, productMap) {
   for (const item of finalItems) {
     const product = productMap.get(item.productId);
-    if (!product) throw httpError(404, "Satu atau beberapa produk tidak ditemukan.");
+    if (!product || product.deleted_at != null) {
+      const name = item.productName || product?.name || item.productId;
+      throw httpError(400, `Produk "${name}" sudah dihapus/diarsipkan. Hapus item tersebut dari pesanan terlebih dahulu sebelum konfirmasi.`);
+    }
     if (!item.productName) item.productName = product.name;
     if (item.price === null) item.price = Number(product.price);
     item.subtotal = item.price * item.qty;
@@ -1455,6 +1468,8 @@ function createApp({pool, sessionStore, env = process.env}) {
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
     try {
       const reservationHours = await getReservationHours(pool);
+      // Sinkronkan dulu pesanan pending yang sudah kedaluwarsa.
+      await syncExpiredOrders(pool, reservationHours);
       const [orderRows] = await pool.execute(
         `SELECT * FROM orders ${where} ORDER BY created_at DESC, id DESC`,
         values
@@ -1464,8 +1479,16 @@ function createApp({pool, sessionStore, env = process.env}) {
       if (orders.length) {
         const ids = orders.map(order => order.id);
         const placeholders = ids.map(() => "?").join(",");
+        // LEFT JOIN agar riwayat tetap tampil walau produk sudah di Sampah
+        // atau hilang; snapshot product_name diutamakan.
         const [rows] = await pool.execute(
-          `SELECT * FROM order_items WHERE order_id IN (${placeholders}) ORDER BY id ASC`,
+          `SELECT oi.id, oi.order_id, oi.product_id,
+             COALESCE(NULLIF(TRIM(oi.product_name), ''), p.name, '') AS product_name,
+             oi.price, oi.qty, oi.subtotal
+           FROM order_items oi
+           LEFT JOIN products p ON p.id = oi.product_id
+           WHERE oi.order_id IN (${placeholders})
+           ORDER BY oi.id ASC`,
           ids
         );
         itemRows = rows;
@@ -1503,6 +1526,9 @@ function createApp({pool, sessionStore, env = process.env}) {
       connection = await pool.getConnection();
       await connection.beginTransaction();
 
+      // Sinkronkan pesanan pending yang kedaluwarsa sebelum cek status.
+      const reservationHours = await getReservationHours(connection);
+      await syncExpiredOrders(connection, reservationHours);
       const order = await lockOrderForConfirmation(connection, orderId);
       const productMap = await lockProductsForConfirmation(connection, finalItems);
       const total = validateConfirmedOrderItems(finalItems, productMap);

@@ -43,6 +43,16 @@ function makePool({products = [], orders = [], items = []} = {}) {
       }
       if (sql.startsWith("UPDATE orders")) {
         orderUpdates.push({sql, params});
+        if (sql.includes("INTERVAL ? HOUR")) {
+          // Lazy expiration: pending yang lewat reservation_hours -> cancelled.
+          const cutoff = Date.now() - Number(params[0]) * 60 * 60 * 1000;
+          for (const order of orders) {
+            if (order.status === "pending" && new Date(order.created_at).getTime() < cutoff) {
+              order.status = "cancelled";
+            }
+          }
+          return [{affectedRows: 1}, []];
+        }
         // Simulasikan perubahan status agar request berikutnya melihat state terbaru.
         const target = sql.includes("status = 'completed'")
           ? orders.find(order => order.id === params[params.length - 1])
@@ -80,6 +90,17 @@ function makePool({products = [], orders = [], items = []} = {}) {
       if (sql.includes("FROM admins")) return [[adminRow], []];
       if (sql.startsWith("UPDATE orders SET status = 'cancelled'")) {
         orderUpdates.push({sql, params});
+        if (sql.includes("INTERVAL ? HOUR")) {
+          const cutoff = Date.now() - Number(params[0]) * 60 * 60 * 1000;
+          for (const order of orders) {
+            if (order.status === "pending" && new Date(order.created_at).getTime() < cutoff) {
+              order.status = "cancelled";
+            }
+          }
+        } else {
+          const target = orders.find(order => order.id === params[0]);
+          if (target) target.status = "cancelled";
+        }
         return [{affectedRows: 1}, []];
       }
       if (sql.startsWith("SELECT id FROM orders WHERE id = ?")) {
@@ -88,6 +109,12 @@ function makePool({products = [], orders = [], items = []} = {}) {
       if (sql.startsWith("SELECT * FROM orders")) {
         if (sql.includes("WHERE id = ?")) return [orders.filter(order => order.id === params[0]), []];
         return [orders, []];
+      }
+      if (sql.includes("FROM order_items oi")) {
+        return [items.map(item => {
+          const matched = products.find(row => String(row.id) === String(item.product_id));
+          return {...item, product_name: item.product_name || matched?.name || ""};
+        }), []];
       }
       if (sql.startsWith("SELECT * FROM order_items")) return [items, []];
       return [[], []];
@@ -322,4 +349,62 @@ test("cancelling a completed order restores product stock exactly once", async t
   assert.equal(second.status, 400);
   assert.match((await second.json()).message, /dibatalkan/);
   assert.equal(pool.stockUpdates.length, 1);
+});
+
+test("GET /api/orders lazily cancels pending orders whose reservation expired", async t => {
+  const expired = {
+    ...pendingOrder, id: "order-expired", order_code: "CJ-9001",
+    created_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+  };
+  const active = {
+    ...pendingOrder, id: "order-active", order_code: "CJ-9002",
+    created_at: new Date(Date.now() - 1 * 60 * 60 * 1000).toISOString()
+  };
+  const pool = makePool({orders: [expired, active], items: []});
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+
+  const response = await fetch(`${base}/api/orders`, {headers: {Cookie: cookie}});
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  const byCode = new Map(payload.data.map(order => [order.order_code, order]));
+  assert.equal(byCode.get("CJ-9001").status, "cancelled");
+  assert.equal(byCode.get("CJ-9002").status, "pending");
+  assert.ok(pool.calls.some(call => call.sql.includes("INTERVAL ? HOUR") && Number(call.params[0]) === 24));
+});
+
+test("confirm rejects a product in the trash while order history keeps readable product names", async t => {
+  const trashedProduct = {...product, deleted_at: "2026-12-15T00:00:00.000Z"};
+  const fallbackProduct = {id: "prod-2", name: "Produk Cadangan", price: 2000, stock_qty: 5, deleted_at: "2026-12-15T00:00:00.000Z"};
+  const pool = makePool({
+    products: [trashedProduct, fallbackProduct],
+    orders: [{...pendingOrder, created_at: new Date().toISOString()}],
+    items: [
+      {id: 1, order_id: "order-1", product_id: "prod-1", product_name: "Semen Test", price: 1000, qty: 2, subtotal: 2000},
+      {id: 2, order_id: "order-1", product_id: "prod-2", product_name: "", price: 2000, qty: 1, subtotal: 2000}
+    ]
+  });
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+
+  // Riwayat tetap tampil: snapshot diutamakan, fallback products.name jika kosong.
+  const list = await fetch(`${base}/api/orders`, {headers: {Cookie: cookie}});
+  assert.equal(list.status, 200);
+  const listPayload = await list.json();
+  assert.deepEqual(listPayload.data[0].items.map(item => item.product_name), ["Semen Test", "Produk Cadangan"]);
+
+  // Produk di Sampah tidak boleh dikonfirmasi.
+  const response = await fetch(`${base}/api/orders/order-1/confirm`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", Cookie: cookie},
+    body: JSON.stringify({items: [{product_id: "prod-1", product_name: "Semen Test", qty: 1}]})
+  });
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).message,
+    /Produk "Semen Test" sudah dihapus\/diarsipkan\. Hapus item tersebut dari pesanan terlebih dahulu sebelum konfirmasi\./
+  );
+  assert.equal(pool.stockUpdates.length, 0);
 });
