@@ -66,11 +66,10 @@ let loadFailed = false;
 let loading = API_ENABLED;
 let searchTimeout;
 let requestNumber = 0;
-const cart = new Map();
+let featuredSlots = 4;
 const productGrid = document.querySelector("#productGrid");
 const searchInputs = [document.querySelector("#catalogSearch"), document.querySelector("#mobileSearch")];
 const detailDialog = document.querySelector("#detailDialog");
-const cartDialog = document.querySelector("#cartDialog");
 const searchDropdown = document.querySelector("#searchDropdown");
 const catalogSearchInput = document.querySelector("#catalogSearch");
 
@@ -97,8 +96,9 @@ function productImage(value) {
   }
 }
 
-// Utilitas bersama (frontend/shared-utils.js): cek stok habis & format Rupiah.
-const {isOutOfStock, formatRupiah: formatPrice} = window.SharedUtils;
+// Utilitas bersama (frontend/shared-utils.js): format Rupiah.
+// Etalase unggulan sengaja tidak memakai status stok.
+const {formatRupiah: formatPrice} = window.SharedUtils;
 
 function productMatchesCategory(product, category) {
   if (!category) return true;
@@ -110,14 +110,12 @@ function productMatchesCategory(product, category) {
 
 function visibleProducts() {
   const query = searchInputs.map(input => input.value.trim().toLocaleLowerCase("id")).find(Boolean) || "";
-  return products
-    .filter(product => {
-      const searchable = `${product.name || ""} ${product.category || ""} ${product.sku || ""}`.toLocaleLowerCase("id");
-      // Hanya produk unggulan (is_featured / produk_unggulan == 1) yang ditampilkan di etalase.
-      const isFeatured = product.featured === true || product.is_featured === 1 || product.produk_unggulan === 1 || product.featured === 1;
-      return isFeatured && productMatchesCategory(product, activeCategory) && (!query || searchable.includes(query));
-    })
-    .sort((a, b) => Number(isOutOfStock(a)) - Number(isOutOfStock(b)));
+  return products.filter(product => {
+    const searchable = `${product.name || ""} ${product.category || ""} ${product.sku || ""}`.toLocaleLowerCase("id");
+    // Hanya produk unggulan (is_featured / produk_unggulan == 1) yang ditampilkan di etalase.
+    const isFeatured = product.featured === true || product.is_featured === 1 || product.produk_unggulan === 1 || product.featured === 1;
+    return isFeatured && productMatchesCategory(product, activeCategory) && (!query || searchable.includes(query));
+  });
 }
 
 // Dropdown search di navbar: hasil live, maksimal 4 produk (nama + harga).
@@ -162,24 +160,22 @@ function renderProducts() {
     : "";
   document.querySelector("#noResults").hidden = loadFailed || loading || list.length > 0;
   productGrid.hidden = loadFailed;
-  // Etalase maksimal 4 produk unggulan.
-  productGrid.innerHTML = list.slice(0, 4).map((product, index) => {
+  // Etalase mengikuti jumlah slot unggulan aktif (4/8/12).
+  productGrid.innerHTML = list.slice(0, featuredSlots).map((product, index) => {
     const image = productImage(product.image);
     const title = escapeHtml(product.name || "Produk Cipta Jaya");
     const id = escapeHtml(product.id);
-    const outOfStock = isOutOfStock(product);
     // Hybrid image loading: 8 produk pertama eager+high, sisanya lazy+async.
     const imgLoading = index < 8
       ? 'loading="eager" fetchpriority="high"'
       : 'loading="lazy" decoding="async"';
-    // Etalase (showcase only): tanpa harga, tanpa tombol keranjang/detail. Klik kartu -> modal info.
-    return `<article class="product-card${outOfStock ? " is-out-of-stock" : ""}" data-id="${id}" role="button" tabindex="0" aria-label="Lihat detail ${title}">
+    // Etalase (showcase only): tanpa harga, tanpa status stok, tanpa tombol
+    // keranjang/detail. Klik kartu -> modal info.
+    return `<article class="product-card" data-id="${id}" role="button" tabindex="0" aria-label="Lihat detail ${title}">
       <div class="product-image-wrap">
         ${image ? `<img src="${escapeHtml(image)}" alt="${title}" ${imgLoading}>` : `<span class="product-image-placeholder" role="img" aria-label="Foto belum tersedia">▧</span>`}
-        ${outOfStock ? `<span class="out-of-stock-overlay">Stok Habis</span>` : ""}
       </div>
       <div class="product-info">
-        <p class="product-category">${escapeHtml(product.category || "Bahan Bangunan")}</p>
         <h3 class="product-title">${title}</h3>
         <p class="product-description">${escapeHtml(product.description || "Material bangunan berkualitas untuk kebutuhan proyek Anda.")}</p>
       </div>
@@ -187,88 +183,36 @@ function renderProducts() {
   }).join("");
 }
 
-function cartProducts() {
-  return [...cart.values()];
-}
-
-function loadCart() {
+// Badge keranjang navbar: membaca format flat yang sama dengan Katalog/Keranjang.
+function updateCartBadge() {
+  let items = [];
   try {
     const stored = localStorage.getItem(CART_STORAGE_KEY);
-    if (stored === null) return;
-    const entries = JSON.parse(stored);
-    if (!Array.isArray(entries)) throw new Error("Format keranjang tidak valid.");
-    for (const entry of entries) {
-      // Dukung dua bentuk: {product,quantity} (lama) & flat {id,name,price,unit,image,qty} (katalog/keranjang).
-      const source = entry?.product || entry;
-      const product = source || {};
-      const quantity = Number(entry?.qty ?? entry?.quantity ?? source?.qty);
-      if (product?.id == null || !product.name || !Number.isFinite(Number(product.price))
-          || !Number.isInteger(quantity) || quantity < 1) {
-        throw new Error("Isi keranjang tidak valid.");
-      }
-      cart.set(String(product.id), {product, quantity});
-    }
-  } catch (error) {
-    console.error("Keranjang tersimpan tidak dapat dibaca:", error);
-    toast("Keranjang tersimpan tidak dapat dibaca. Silakan susun ulang keranjang.");
-    cart.clear();
+    const parsed = stored ? JSON.parse(stored) : [];
+    items = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    items = [];
   }
-}
-
-function persistCart() {
-  try {
-    // Struktur flat yang sama dengan Katalog/Keranjang: {id,name,category,price,basePrice,unit,image,inStock,qty,sku,wholesalePrice,wholesaleMin}.
-    const serializable = cartProducts().map(({product, quantity}) => ({
-      id: product.id,
-      name: product.name,
-      category: product.category || "",
-      price: Number(product.price) || 0,
-      basePrice: Number(product.basePrice ?? product.price) || 0,
-      unit: product.unit || "pcs",
-      image: product.image || "",
-      inStock: product.inStock !== false,
-      qty: quantity,
-      sku: product.sku || "",
-      wholesalePrice: product.wholesalePrice ?? null,
-      wholesaleMin: product.wholesaleMin ?? null
-    }));
-    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(serializable));
-  } catch (error) {
-    console.error("Keranjang tidak dapat disimpan:", error);
-    toast("Perubahan keranjang tidak dapat disimpan di browser ini.");
+  let count = 0;
+  let total = 0;
+  for (const item of items) {
+    const qty = Number(item?.qty ?? item?.quantity ?? item?.product?.qty ?? 0);
+    const price = Number(item?.price ?? item?.product?.price ?? 0);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    count += qty;
+    total += (Number.isFinite(price) ? price : 0) * qty;
   }
+  const countEl = document.querySelector("#cartCount");
+  const totalEl = document.querySelector("#cartTotal");
+  if (countEl) countEl.textContent = String(count);
+  if (totalEl) totalEl.textContent = formatPrice(total);
 }
 
-function cartTotal() {
-  return cartProducts().reduce((total, item) => total + (Number(item.product.price) || 0) * item.quantity, 0);
-}
-
-function renderCart() {
-  const items = cartProducts();
-  const count = items.reduce((total, item) => total + item.quantity, 0);
-  const total = formatPrice(cartTotal());
-  document.querySelector("#cartCount").textContent = count;
-  document.querySelector("#cartTotal").textContent = total;
-  document.querySelector("#openCart").setAttribute("aria-label", `Buka keranjang, ${count} produk`);
-  document.querySelector("#dialogCartTotal").textContent = total;
-  document.querySelector("#cartEmpty").hidden = items.length > 0;
-  document.querySelector("#cartItems").innerHTML = items.map(({product, quantity}) => {
-    const image = productImage(product.image);
-    const title = escapeHtml(product.name || "Produk Cipta Jaya");
-    const id = escapeHtml(product.id);
-    return `<article class="cart-item">
-      ${image ? `<img src="${escapeHtml(image)}" alt="">` : `<span class="product-image-placeholder" aria-hidden="true">▧</span>`}
-      <div><b>${title}</b><small>${formatPrice(product.price)} / ${escapeHtml(product.unit || "pcs")}</small></div>
-      <div class="cart-item-quantity">
-        <button class="quantity-button" type="button" data-action="decrease" data-id="${id}" aria-label="Kurangi ${title}">−</button>
-        <span>${quantity}</span>
-        <button class="quantity-button" type="button" data-action="increase" data-id="${id}" aria-label="Tambah ${title}">+</button>
-      </div>
-    </article>`;
-  }).join("");
-  const checkout = document.querySelector("#checkoutWhatsapp");
-  checkout.setAttribute("aria-disabled", String(items.length === 0));
-}
+// Sinkron antar-tab dan saat halaman kembali difokuskan.
+window.addEventListener("storage", event => {
+  if (event.key === null || event.key === CART_STORAGE_KEY) updateCartBadge();
+});
+window.addEventListener("focus", updateCartBadge);
 
 function toast(message) {
   const node = document.querySelector("#toast");
@@ -289,6 +233,20 @@ function openProductDetails(product) {
   document.querySelector("#detailDescription").textContent = product.description || "Material bangunan berkualitas untuk kebutuhan proyek Anda.";
   // Modal informasional saja: tanpa harga, tanpa jumlah, tanpa keranjang.
   detailDialog.showModal();
+}
+
+async function loadFeaturedSlots() {
+  if (!API_ENABLED) return;
+  try {
+    const response = await fetch(`${API_BASE}/api/settings`, {credentials: "same-origin"});
+    if (!response.ok) return;
+    const payload = await response.json();
+    const slots = Number(payload.featured_slots);
+    if ([4, 8, 12].includes(slots)) {
+      featuredSlots = slots;
+      renderProducts();
+    }
+  } catch { /* gunakan default 4 */ }
 }
 
 async function loadProducts() {
@@ -326,7 +284,6 @@ async function loadProducts() {
   loading = false;
   renderProducts();
   renderSearchDropdown();
-  renderCart();
 }
 
 function openCardDetails(card) {
@@ -381,27 +338,7 @@ primaryNav.addEventListener("click", event => {
   }
 });
 
-document.querySelector("#openCart").addEventListener("click", () => {
-  renderCart();
-  cartDialog.showModal();
-});
-document.querySelector("#closeCart").addEventListener("click", () => cartDialog.close());
 document.querySelector("#closeDetail").addEventListener("click", () => detailDialog.close());
-
-document.querySelector("#cartItems").addEventListener("click", event => {
-  const button = event.target.closest("button[data-action]");
-  if (!button) return;
-  const id = button.dataset.id;
-  const item = cart.get(id);
-  if (!item) return;
-  if (button.dataset.action === "increase") cart.set(id, {...item, quantity: item.quantity + 1});
-  if (button.dataset.action === "decrease") {
-    if (item.quantity <= 1) cart.delete(id);
-    else cart.set(id, {...item, quantity: item.quantity - 1});
-  }
-  persistCart();
-  renderCart();
-});
 
 function whatsappUrl(message) {
   const number = String(window.CIPTA_WHATSAPP_NUMBER || "").replace(/\D/g, "");
@@ -413,56 +350,7 @@ for (const link of [document.querySelector("#headerWhatsapp"), document.querySel
   if (url) link.href = url;
 }
 
-document.querySelector("#checkoutWhatsapp").addEventListener("click", async event => {
-  event.preventDefault();
-  const items = cartProducts();
-  if (!items.length) {
-    toast("Keranjang masih kosong. Silakan pilih material terlebih dahulu.");
-    return;
-  }
-  const checkout = event.currentTarget;
-  if (checkout.getAttribute("aria-busy") === "true") return;
-  checkout.setAttribute("aria-busy", "true");
-  try {
-    // Buat pesanan pending di backend -> dapat order_code (CJ-XXXX).
-    // Stok belum dikurangi; admin mengonfirmasi lewat dashboard.
-    const order = await window.CIPTACheckout.createOrder({
-      customerName: window.CIPTACheckout.customerName(),
-      items: items.map(({product, quantity}) => ({
-        product_id: product.id,
-        qty: quantity,
-        price: Number(product.price) || 0
-      }))
-    });
-    const message = window.CIPTACheckout.buildMessage({
-      orderCode: order.order_code,
-      items: items.map(({product, quantity}) => ({
-        name: product.name,
-        qty: quantity,
-        unit: product.unit,
-        price: Number(product.price) || 0
-      })),
-      total: cartTotal()
-    });
-    window.CIPTACheckout.openWhatsApp(message);
-  } catch (error) {
-    toast(error.message || "Checkout gagal. Keranjang tidak diubah.");
-    return;
-  } finally {
-    checkout.removeAttribute("aria-busy");
-  }
-  // Hanya kosongkan keranjang setelah pesanan tersimpan & WhatsApp dibuka.
-  cart.clear();
-  try {
-    localStorage.removeItem(CART_STORAGE_KEY);
-  } catch (error) {
-    console.error("Keranjang tidak dapat dikosongkan:", error);
-  }
-  renderCart();
-  cartDialog.close();
-});
-
-loadCart();
+updateCartBadge();
 renderProducts();
-renderCart();
+loadFeaturedSlots();
 loadProducts();

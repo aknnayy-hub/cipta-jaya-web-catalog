@@ -1,0 +1,241 @@
+/*
+ * Geometri navbar bersama.
+ * Nilai tinggi, lebar container, padding, gap, dan ukuran diambil dari navbar
+ * halaman utama (halaman.awal/styles.css). Hanya properti layout yang diatur;
+ * warna, font-family, dan ikon tetap berasal dari stylesheet masing-masing.
+ * Dimuat SETELAH stylesheet halaman agar tidak ada aturan lokal yang menimpa.
+ */
+
+.site-header {
+  height: 84px;
+}
+
+.header-inner {
+  display: flex;
+  width: min(100% - 64px, 1232px);
+  height: 100%;
+  align-items: center;
+  gap: 14px;
+  margin-inline: auto;
+}
+
+.brand {
+  display: inline-flex;
+  min-width: 206px;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+}
+
+.header-search {
+  display: flex;
+  width: clamp(180px, 20vw, 280px);
+  height: 36px;
+  flex: 0 1 280px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border-radius: 8px;
+}
+
+.primary-nav {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-left: 0;
+}
+
+.nav-link {
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+.header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.cart-button {
+  display: inline-flex;
+  height: 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 10px;
+  text-decoration: none;
+}
+
+.cart-icon-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.cart-count {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  display: grid;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: 99px;
+}
+
+.cart-total {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.whatsapp-button {
+  display: inline-flex;
+  height: 40px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: 10px;
+}
+
+.menu-button {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  margin-left: 0;
+  padding: 0;
+  border-radius: 8px;
+}
+
+@media (max-width: 1120px) {
+  .header-inner {
+    width: min(100% - 40px, 1232px);
+    gap: 9px;
+  }
+  .brand {
+    min-width: 185px;
+  }
+  .header-search {
+    width: 190px;
+  }
+  .primary-nav {
+    gap: 4px;
+  }
+  .nav-link {
+    padding-inline: 9px;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+  .whatsapp-button {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 900px) {
+  .site-header {
+    height: 68px;
+  }
+  .header-inner {
+    position: relative;
+  }
+  .brand {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .header-search {
+    width: auto;
+    flex: 1 1 auto;
+  }
+  .primary-nav {
+    position: absolute;
+    top: calc(100% + 7px);
+    right: 0;
+    left: 0;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 8px;
+    border: 1px solid #e4e9f2;
+    border-radius: 11px;
+    background: #fff;
+    box-shadow: 0 12px 30px rgb(20 37 63 / 15%);
+  }
+  .primary-nav.open {
+    display: flex;
+  }
+  .nav-link {
+    padding: 11px 12px;
+  }
+  .menu-button {
+    display: grid;
+    order: 2;
+  }
+  .header-actions {
+    order: 3;
+  }
+}
+
+@media (max-width: 620px) {
+  .header-inner {
+    width: min(100% - 28px, 1232px);
+    gap: 8px;
+  }
+  .site-header {
+    height: 62px;
+  }
+  .header-search {
+    display: none;
+  }
+  .brand > img {
+    width: 37px;
+    height: 37px;
+  }
+  .brand-copy small {
+    display: none;
+  }
+  .menu-button {
+    order: 1;
+    margin-left: auto;
+  }
+  .header-actions {
+    order: 2;
+    gap: 6px;
+  }
+  .cart-button {
+    height: 32px;
+    padding-inline: 6px;
+  }
+  .whatsapp-button {
+    width: 33px;
+    height: 33px;
+    min-height: 33px;
+    padding: 0;
+  }
+  .whatsapp-button span {
+    display: none;
+  }
+}
+
+@media (max-width: 370px) {
+  .header-inner {
+    width: calc(100% - 24px);
+    gap: 6px;
+  }
+  .header-actions {
+    gap: 5px;
+  }
+  .cart-button {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+}

@@ -1,7 +1,8 @@
 # Katalog Web Cipta Jaya
 
 Katalog HTML/JavaScript dan dashboard admin berjalan melalui server Node.js,
-dengan data produk, stok, sesi admin, dan checkout intent tersimpan di MySQL.
+dengan data produk, stok, dan checkout intent tersimpan di MySQL; sesi admin
+disimpan di memori server sehingga otomatis berakhir saat server di-restart.
 Halaman utama tersedia di `/`; katalog produk di `/katalog/katalog.html` dan
 keranjang belanja di `/keranjang/keranjang.html`.
 
@@ -64,11 +65,14 @@ yang sesuai.
 - `POST /api/orders/checkout-intent` (alias lama untuk `POST /api/orders`)
 
 Dashboard admin tersedia di `/dashboard/dashboard.html` (Kelola Produk),
+`/dashboard/produk-unggulan.html` (kuota dan urutan Produk Unggulan),
 `/dashboard/konfirmasi-pesanan.html` (Konfirmasi Pesanan: edit item final,
 live search produk, potong stok, atau batalkan pesanan), dan
 `/dashboard/pengaturan.html` (kunci stok soft-reserve serta kredensial admin).
-Ketiganya memerlukan sesi admin.
+Keempatnya memerlukan sesi admin.
 
 Semua endpoint pengelolaan produk memerlukan sesi admin. Cookie sesi `HttpOnly`,
-`SameSite=Lax`, tersimpan di MySQL; login dan checkout memiliki rate limit.
+`SameSite=Strict`, `Secure` di HTTPS, dengan sliding timeout 8 jam (7 hari bila
+"ingat sesi" dipilih). Login dibatasi 5 percobaan gagal per 15 menit per IP;
+checkout juga memiliki rate limit.
 Halaman dashboard mengarahkan pengguna yang belum masuk ke halaman login.

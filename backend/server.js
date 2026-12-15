@@ -1,8 +1,7 @@
 require("dotenv").config();
 
 const {createPool} = require("./db");
-const {createApp, purgeExpiredDeletedProducts, ensureAppSettings} = require("./app");
-const {MySQLSessionStore} = require("./session-store");
+const {createApp, purgeExpiredDeletedProducts, ensureAppSettings, ensureProductFeaturedOrder} = require("./app");
 
 const required = ["SESSION_SECRET", "DB_NAME", "DB_USER"];
 const missing = required.filter(key => !process.env[key]);
@@ -14,14 +13,8 @@ if (process.env.SESSION_SECRET.length < 32) {
 }
 
 const pool = createPool();
-const sessionStore = new MySQLSessionStore(pool, 8 * 60 * 60 * 1000);
-const cleanupTimer = setInterval(() => {
-  sessionStore.clearExpired(error => {
-    if (error) console.error("Pembersihan sesi kedaluwarsa gagal:", error);
-  });
-}, 15 * 60 * 1000);
-cleanupTimer.unref();
-const app = createApp({pool, sessionStore, env: process.env});
+// Sesi disimpan di memori (MemoryStore): logout otomatis saat server restart.
+const app = createApp({pool, env: process.env});
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || "127.0.0.1";
 
@@ -42,8 +35,9 @@ async function startServer() {
   // Pastikan app_settings + reservation_hours tersedia sebelum melayani request.
   try {
     await ensureAppSettings(pool);
+    await ensureProductFeaturedOrder(pool);
   } catch (error) {
-    console.error("Gagal menyiapkan tabel app_settings:", error.message);
+    console.error("Gagal menyiapkan pengaturan/migrasi produk:", error.message);
   }
 
   app.listen(port, host, () => {

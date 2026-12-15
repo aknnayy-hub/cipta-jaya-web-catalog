@@ -123,6 +123,9 @@ test("public catalog reads use the public API and admin data requires a session"
   assert.equal(denied.status, 401);
   assert.equal((await denied.json()).message, "Silakan masuk sebagai admin.");
 
+  const sessionDenied = await fetch(`${baseUrl}/api/admin/session`);
+  assert.equal(sessionDenied.status, 401);
+
   const privateDashboard = await fetch(`${baseUrl}/dashboard/dashboard.html`, {redirect: "manual"});
   assert.equal(privateDashboard.status, 302);
   assert.equal(privateDashboard.headers.get("location"), "/login/login.html");
@@ -165,6 +168,11 @@ test("admin login creates a session used to protect dashboard and product APIs",
 
   const profile = await fetch(`${baseUrl}/api/admin/me`, {headers: {Cookie: cookie}});
   assert.equal((await profile.json()).user.username, "test-admin");
+  const sessionCheck = await fetch(`${baseUrl}/api/admin/session`, {headers: {Cookie: cookie}});
+  assert.equal(sessionCheck.status, 200);
+  const sessionPayload = await sessionCheck.json();
+  assert.equal(sessionPayload.authenticated, true);
+  assert.equal(sessionPayload.admin.username, "test-admin");
 
   // Pengaturan reservation_hours: baca, validasi, simpan.
   const settings = await fetch(`${baseUrl}/api/admin/settings`, {headers: {Cookie: cookie}});
@@ -433,7 +441,7 @@ test("rejects marking more than 4 products as featured (max 4 unggulan)", async 
   const {server, base, cookie} = await adminProductApp(pool);
   t.after(() => new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
   const auth = {"Content-Type": "application/json", Cookie: cookie};
-  const MSG = "Gagal: Maksimal 4 produk unggulan. Lepas tanda unggulan pada produk lain terlebih dahulu.";
+  const MSG = "Gagal: Slot produk unggulan sudah penuh (4/4). Tambah slot hingga kelipatan 4 (maks. 12) melalui menu Pengaturan.";
 
   // Buat produk baru dengan unggulan=true saat sudah ada 4.
   const create = await fetch(`${base}/api/admin/products`, {

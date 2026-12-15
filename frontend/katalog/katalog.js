@@ -196,6 +196,12 @@ function updateCartBadge() {
   if (totalEl) totalEl.textContent = formatRupiah(totalAmount);
 }
 
+// Sinkronkan badge/nominal saat keranjang berubah di tab lain.
+window.addEventListener("storage", event => {
+  if (event.key === null || event.key === CART_KEY) updateCartBadge();
+});
+window.addEventListener("focus", updateCartBadge);
+
 function showToast(message) {
   const toast = document.getElementById("toast");
   if (!toast) return;

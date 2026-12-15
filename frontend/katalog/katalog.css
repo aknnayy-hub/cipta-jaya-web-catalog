@@ -52,7 +52,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .primary-nav { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .nav-link { padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; color: #394865; transition: .15s; white-space: nowrap; }
 .nav-link:hover { background: var(--blue-pale); color: var(--navy); }
-.nav-link.active { background: #fdecec; color: var(--red-dark); font-weight: 600; }
+.nav-link.active { background: var(--red); color: #fff; font-weight: 600; }
 
 .header-actions { display: flex; align-items: center; gap: 10px; }
 .cart-button {
@@ -281,3 +281,70 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 
 
 
+
+/* Mobile marketplace: kartu ringkas 2 kolom (gambar, nama, harga). */
+@media (max-width: 768px) {
+  .catalog-main {
+    width: 100%;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .product-grid,
+  .products-grid,
+  .catalog-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .product-card {
+    min-width: 0;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .card-media {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+  .card-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .card-body {
+    gap: 0;
+    padding: 8px;
+  }
+  .card-title {
+    display: -webkit-box;
+    overflow: hidden;
+    margin: 0 0 4px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.3;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .card-price-wrap {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .card-price {
+    color: #dc2626;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .card-price small,
+  .card-category,
+  .card-desc,
+  .card-description,
+  .card-stock,
+  .stock-info,
+  .stock-badge,
+  .out-of-stock-overlay,
+  .card-wholesale,
+  .card-reservation,
+  .card-actions {
+    display: none;
+  }
+}

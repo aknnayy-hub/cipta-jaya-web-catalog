@@ -3,14 +3,14 @@
 
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#f5f7ff">
   <meta name="description" content="Belanja bahan bangunan berkualitas dengan harga transparan dari Toko Cipta Jaya.">
   <title>Toko Bahan Bangunan Cipta Jaya</title>
   <link rel="icon" href="../login/login&logo.assets/logo_cipta_jaya.png">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="../navbar-layout.css">
   <script src="/config.js"></script>
-  <script src="../checkout.js" defer></script>
   <script src="../shared-utils.js" defer></script>
   <script src="script.js" defer></script>
 </head>
@@ -40,13 +40,13 @@
 
       <nav class="primary-nav" id="primaryNav" aria-label="Navigasi utama">
         <a class="nav-link active" href="#beranda">Beranda</a>
-        <a class="nav-link" href="/katalog/katalog.html">Katalog Produk</a>
+        <a class="nav-link" href="../katalog/katalog.html">Katalog Produk</a>
         <a class="nav-link" href="../tentang-kami/tentang-kami.html">Tentang Kami</a>
         <a class="nav-link" href="../login/login.html">Login Admin</a>
       </nav>
 
       <div class="header-actions">
-        <button class="cart-button" id="openCart" type="button" aria-label="Buka keranjang, 0 produk">
+        <a class="cart-button" href="../keranjang/keranjang.html" aria-label="Buka keranjang belanja">
           <span class="cart-icon-wrap">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.5a2 2 0 0 0 2-1.6L21 8H6"></path>
@@ -56,8 +56,8 @@
             <span class="cart-count" id="cartCount">0</span>
           </span>
           <span class="cart-total" id="cartTotal">Rp 0</span>
-        </button>
-        <a class="whatsapp-button" id="headerWhatsapp" href="#kontak">
+        </a>
+        <a class="whatsapp-button" id="headerWhatsapp" href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M20.5 11.7a8.6 8.6 0 0 1-12.7 7.6L3 20.5l1.3-4.6a8.6 8.6 0 1 1 16.2-4.2Z"></path>
             <path d="M8.2 8.1c.3-.6.7-.6 1-.6h.5c.2 0 .4.1.5.4l.8 1.8c.1.2.1.4 0 .6l-.6.8c-.2.2-.2.4 0 .7.5.9 1.3 1.7 2.2 2.2.3.2.5.2.7 0l.8-.9c.2-.2.4-.2.6-.1l1.8.9c.3.1.4.3.4.5 0 .8-.4 1.5-1 1.8-.7.4-1.5.6-2.4.3-1.1-.3-2.5-.9-3.9-2.2s-2.4-2.9-2.7-4c-.3-1 0-1.8.4-2.2Z"></path>
@@ -82,7 +82,6 @@
         <!-- Kolom kiri: konten teks & CTA (rata kiri) -->
         <div class="hero-copy">
           <h1 id="heroTitle">Distributor Material Konstruksi Terpercaya</h1>
-          <p class="hero-subtitle">Toko Bahan Bangunan</p>
           <p class="hero-description">Menyediakan berbagai material dan bahan bangunan lengkap untuk kebutuhan konstruksi
             maupun renovasi proyek Anda dengan harga transparan.</p>
 
@@ -119,8 +118,6 @@
         <div class="store-profile-copy">
           <h2 id="storeProfileTitle">Toko Bangunan Cipta Jaya</h2>
           <p>Cipta Jaya adalah distributor dan toko bahan bangunan terpercaya di Menganti, Kabupaten Gresik. Kami menyediakan material konstruksi berstandar SNI untuk kebutuhan pembangunan rumah tinggal, gedung, maupun proyek infrastruktur dengan ketersediaan stok konsisten dan harga kompetitif.</p>
-          <p><strong>Kunjungi Toko Kami</strong><br>Alamat Toko: Setro, Desa Laban RT 13 / RW 01, Kec. Menganti, Kabupaten Gresik, Jawa Timur 61174</p>
-          <p><strong>Jam Operasional</strong><br>Senin – Sabtu: 07.30 – 17.00 WIB<br>Minggu &amp; Hari Libur: Tutup</p>
           <a class="store-profile-link" href="../tentang-kami/tentang-kami.html">Lihat lebih Lanjut</a>
         </div>
       </article>
@@ -164,7 +161,7 @@
       <div class="page-width">
         <div class="section-heading product-heading">
           <div>
-            <p class="eyebrow featured-eyebrow"><span aria-hidden="true">♨
+            <p class="eyebrow featured-eyebrow"><span aria-hidden="true">
             <h2 id="productsTitle">Produk Unggulan Pilihan (Best Seller)</h2>
             <p class="section-description">Material konstruksi utama berstatus "Dipublikasikan" yang paling sering
               dipesan proyek.</p>
@@ -177,11 +174,9 @@
         <p class="no-results" id="noResults" hidden>Produk tidak ditemukan. Coba kata kunci atau kategori lain.</p>
 
         <aside class="catalog-callout">
-          <span class="callout-icon" aria-hidden="true">☰</span>
-          <div><b>Butuh material lain atau volume partai besar (truk/tronton)?</b>
-            <p>Kami menyediakan pasir bangka, split, baja ringan canal C, wiremesh, hingga spandek.</p>
+          <div><b>Butuh material lain?</b>
           </div>
-          <a class="button button-light" id="allCatalogButton" href="/katalog/katalog.html">Buka Katalog Lengkap (140+ Produk)
+          <a class="button button-light" id="allCatalogButton" href="/katalog/katalog.html">Buka Katalog Lengkap
             <span aria-hidden="true">›</span></a>
         </aside>
       </div>
@@ -227,19 +222,6 @@
       <h2 id="detailTitle"></h2>
       <p id="detailDescription"></p><a class="detail-cta button button-primary" id="detailCta" href="/katalog/katalog.html">Beli &amp; Cek Harga di Katalog →</a>
     </div>
-  </dialog>
-
-  <dialog class="cart-dialog" id="cartDialog" aria-labelledby="cartTitle">
-    <div class="cart-dialog-heading">
-      <div>
-        <p class="eyebrow">PESANAN ANDA</p>
-        <h2 id="cartTitle">Keranjang Belanja</h2>
-      </div><button class="dialog-close" id="closeCart" type="button" aria-label="Tutup keranjang">×</button>
-    </div>
-    <div class="cart-items" id="cartItems"></div>
-    <p class="cart-empty" id="cartEmpty">Keranjang masih kosong. Yuk, pilih material untuk proyek Anda.</p>
-    <div class="cart-dialog-footer"><span>Total pesanan</span><strong id="dialogCartTotal">Rp 0</strong><a
-        class="button button-whatsapp" id="checkoutWhatsapp" href="#kontak">Lanjutkan Pesanan via WhatsApp</a></div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

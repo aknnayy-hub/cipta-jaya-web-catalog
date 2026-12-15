@@ -3,7 +3,8 @@
  * Middleware multer untuk upload foto produk ke folder uploads/products/.
  * Buffer disimpan di memory (multer.memoryStorage), lalu diproses sharp:
  * resize maksimal lebar 1000px (withoutEnlargement), konversi ke .webp quality 80,
- * dan disimpan dengan nama unik (UUID + .webp) ke folder uploads/products/.
+ * dan disimpan dengan nama unik (UUID + .webp) ke folder products/ di bawah
+ * UPLOAD_DIR (default ./uploads, dapat dipindah via env UPLOAD_DIR).
  * Menolak file selain gambar JPG/PNG/WEBP dan ukuran > 5 MB.
  */
 const path = require("node:path");
@@ -14,7 +15,14 @@ const {randomUUID} = require("node:crypto");
 const multer = require("multer");
 const sharp = require("sharp");
 
-const UPLOAD_DIR = path.resolve(__dirname, "..", "uploads", "products");
+// Root penyimpanan upload (dapat dipindah ke luar repo via UPLOAD_DIR).
+const UPLOADS_ROOT = process.env.UPLOAD_DIR
+  ? path.resolve(process.env.UPLOAD_DIR)
+  : path.join(__dirname, "..", "uploads");
+// Foto produk tetap di subfolder products agar URL /uploads/products/... lama valid.
+const UPLOAD_DIR = path.join(UPLOADS_ROOT, "products");
+// Lokasi lama di dalam repo, dipakai sebagai fallback URL gambar lama.
+const LEGACY_UPLOADS_ROOT = path.join(__dirname, "..", "uploads");
 
 // Pastikan folder upload selalu ada
 fs.mkdirSync(UPLOAD_DIR, {recursive: true});
@@ -49,7 +57,7 @@ function fileFilter(req, file, callback) {
 
 const uploadSingle = multer({storage, fileFilter, limits: {fileSize: MAX_SIZE}}).single("photo");
 
-// Proses buffer gambar dengan sharp -> .webp, simpan ke folder uploads/products/.
+// Proses buffer gambar dengan sharp -> .webp, simpan ke folder products/ UPLOAD_DIR.
 async function saveImageAsWebp(file, destDir = UPLOAD_DIR) {
   if (!file || !file.buffer) throw new Error("Tidak ada file gambar untuk diproses.");
   await fs.promises.mkdir(destDir, {recursive: true});
@@ -70,4 +78,7 @@ async function saveImageAsWebp(file, destDir = UPLOAD_DIR) {
   };
 }
 
-module.exports = {uploadSingle, UPLOAD_DIR, PHOTO_ERROR_MESSAGE, MAX_SIZE, saveImageAsWebp, MAX_WIDTH, WEBP_QUALITY};
+module.exports = {
+  uploadSingle, UPLOAD_DIR, UPLOADS_ROOT, LEGACY_UPLOADS_ROOT,
+  PHOTO_ERROR_MESSAGE, MAX_SIZE, saveImageAsWebp, MAX_WIDTH, WEBP_QUALITY
+};

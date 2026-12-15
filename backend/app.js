@@ -5,19 +5,27 @@ const express = require("express");
 const session = require("express-session");
 const helmet = require("helmet");
 const {rateLimit} = require("express-rate-limit");
-const {randomInt, randomUUID} = require("node:crypto");
-const {uploadSingle, PHOTO_ERROR_MESSAGE, saveImageAsWebp, UPLOAD_DIR} = require("./upload");
+const {randomBytes, randomInt, randomUUID} = require("node:crypto");
+const {
+  uploadSingle, PHOTO_ERROR_MESSAGE, saveImageAsWebp,
+  UPLOAD_DIR, UPLOADS_ROOT, LEGACY_UPLOADS_ROOT
+} = require("./upload");
 
 const FRONTEND_ROOT = path.resolve(__dirname, "..", "frontend");
-const UPLOADS_ROOT = path.resolve(__dirname, "..", "uploads");
-const SESSION_MAX_AGE = 8 * 60 * 60 * 1000;
+// Sesi in-memory dengan sliding expiration.
+const SESSION_IDLE_TIMEOUT_MS = 8 * 60 * 60 * 1000;        // 8 jam
+const REMEMBER_ME_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;    // 7 hari
+// Anti brute-force login per IP.
+const LOGIN_FAILURE_LIMIT = 5;
+const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
 // Pesan error produk yang spesifik & konsisten (frontend membaca `message`/`error`).
 const DUPLICATE_SKU_MESSAGE = "Gagal: Kode SKU sudah digunakan oleh produk lain.";
 const DUPLICATE_NAME_MESSAGE = "Gagal: Nama produk sudah terdaftar.";
-// Maksimal 4 produk unggulan (featured); halaman awal menampilkan hanya 4 produk unggulan.
-const MAX_FEATURED_PRODUCTS = 4;
-const FEATURED_LIMIT_MESSAGE = "Gagal: Maksimal 4 produk unggulan. Lepas tanda unggulan pada produk lain terlebih dahulu.";
+// Slot produk unggulan di halaman awal: kelipatan 4, maksimal 3 baris (12).
+const DEFAULT_FEATURED_SLOTS = 4;
+const FEATURED_SLOTS_ALLOWED = new Set([4, 8, 12]);
+const FEATURED_SETTING_KEY = "featured_slots";
 const CATEGORY_SEARCH = {
   "Semen & Pasir": ["semen", "mortar", "pasir", "perekat", "acian"],
   "Besi & Baja": ["besi", "baja", "tulangan", "kawat"],
@@ -35,6 +43,48 @@ function toIsoDate(value) {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+// Deteksi koneksi aman di balik reverse proxy / Cloudflare.
+function isSecureRequest(req) {
+  return req.secure === true
+    || String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https"
+    || process.env.NODE_ENV === "production";
+}
+
+// Opsi cookie sesi yang konsisten saat login maupun sliding expiration.
+function applySessionCookieOptions(req) {
+  if (!req.session?.cookie) return;
+  req.session.cookie.httpOnly = true;
+  req.session.cookie.sameSite = "strict";
+  req.session.cookie.path = "/";
+  req.session.cookie.secure = isSecureRequest(req);
+}
+
+// express-session menulis Expires, bukan Max-Age. Tambahkan Max-Age dari
+// Expires tepat sebelum header dikirim (tanpa mengubah data sesi tersimpan).
+function appendMaxAgeToSessionCookie(res) {
+  const header = res.getHeader("set-cookie");
+  if (!header) return;
+  const values = Array.isArray(header) ? header : [String(header)];
+  res.setHeader("set-cookie", values.map(value => {
+    if (!/^cipta_jaya_session=/i.test(value) || /;\s*Max-Age=/i.test(value)) return value;
+    const expires = /;\s*Expires=([^;]+)/i.exec(value);
+    const expiresMs = expires ? Date.parse(expires[1]) : Number.NaN;
+    if (!Number.isFinite(expiresMs)) return value;
+    return `${value}; Max-Age=${Math.max(0, Math.floor((expiresMs - Date.now()) / 1000))}`;
+  }));
+}
+
+// Dipasang sebelum express-session: wrapper writeHead kita akan dipanggil
+// setelah listener onHeaders milik express-session menulis cookie.
+function sessionCookieMaxAge(req, res, next) {
+  const originalWriteHead = res.writeHead;
+  res.writeHead = function writeHead(...args) {
+    appendMaxAgeToSessionCookie(res);
+    return originalWriteHead.apply(this, args);
+  };
+  next();
 }
 
 // === Pesanan WhatsApp: checkout (pending) -> konfirmasi admin (completed) ===
@@ -72,6 +122,35 @@ async function ensureAppSettings(pool) {
     "INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)",
     [RESERVATION_SETTING_KEY, String(DEFAULT_RESERVATION_HOURS)]
   );
+  await pool.execute(
+    "INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)",
+    [FEATURED_SETTING_KEY, String(DEFAULT_FEATURED_SLOTS)]
+  );
+}
+
+// Migrasi aman kolom urutan produk unggulan (idempotent).
+async function ensureProductFeaturedOrder(pool) {
+  const [rows] = await pool.execute(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products'
+       AND COLUMN_NAME = 'featured_order' LIMIT 1`
+  );
+  if (!Array.isArray(rows) || !rows.length) {
+    await pool.execute("ALTER TABLE products ADD COLUMN featured_order INT NULL DEFAULT NULL");
+  }
+  // Isi featured_order lama yang masih NULL agar produk baru masuk ke urutan akhir.
+  const [featuredRows] = await pool.execute(
+    `SELECT id, featured_order FROM products
+     WHERE featured = 1 AND deleted_at IS NULL
+     ORDER BY COALESCE(featured_order, 999) ASC, id ASC`
+  );
+  let nextOrder = (Array.isArray(featuredRows) ? featuredRows : [])
+    .reduce((max, row) => Math.max(max, Number(row.featured_order) || 0), 0) + 1;
+  for (const row of Array.isArray(featuredRows) ? featuredRows : []) {
+    if (row.featured_order != null) continue;
+    await pool.execute("UPDATE products SET featured_order = ? WHERE id = ?", [nextOrder, String(row.id)]);
+    nextOrder += 1;
+  }
 }
 
 // Baca reservation_hours; fallback ke default bila tabel belum dibuat.
@@ -89,6 +168,28 @@ async function getReservationHours(executor) {
     if (error.code !== "ER_NO_SUCH_TABLE") throw error;
   }
   return DEFAULT_RESERVATION_HOURS;
+}
+
+// Jumlah slot produk unggulan; hanya 4, 8, atau 12 yang valid.
+async function getFeaturedSlots(executor) {
+  try {
+    const [rows] = await executor.execute(
+      "SELECT setting_value FROM app_settings WHERE setting_key = ? LIMIT 1",
+      [FEATURED_SETTING_KEY]
+    );
+    const value = Number.parseInt(rows?.[0]?.setting_value, 10);
+    if (FEATURED_SLOTS_ALLOWED.has(value)) return value;
+  } catch (error) {
+    if (error.code !== "ER_NO_SUCH_TABLE") throw error;
+  }
+  return DEFAULT_FEATURED_SLOTS;
+}
+
+async function readAppSettings(executor) {
+  return {
+    reservation_hours: await getReservationHours(executor),
+    featured_slots: await getFeaturedSlots(executor)
+  };
 }
 
 // Lazy expiration: pesanan pending yang melewati reservation_hours
@@ -444,12 +545,38 @@ function productView(row) {
     reviewCount: Number(row.review_count),
     soldCount: Number(row.sold_count),
     featured: Boolean(row.featured),
+    featuredOrder: row.featured_order == null ? null : Number(row.featured_order),
+    featured_order: row.featured_order == null ? null : Number(row.featured_order),
     published: Boolean(row.published),
     archived: Boolean(row.archived),
     deletedAt: toIsoDate(row.deleted_at),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
+}
+
+// Nomor urut berikutnya untuk produk yang baru dijadikan unggulan.
+async function nextFeaturedOrder(executor) {
+  const [rows] = await executor.execute(
+    "SELECT COALESCE(MAX(featured_order), 0) + 1 AS next_order FROM products WHERE featured = 1 AND deleted_at IS NULL"
+  );
+  return Number(rows?.[0]?.next_order) || 1;
+}
+
+// Pertahankan urutan lama bila sudah ada; produk yang baru diunggulkan masuk terakhir.
+async function resolveFeaturedOrder(executor, productId, featured) {
+  if (!featured) return null;
+  const [rows] = await executor.execute("SELECT featured_order FROM products WHERE id = ? LIMIT 1", [String(productId)]);
+  return rows?.[0]?.featured_order ?? await nextFeaturedOrder(executor);
+}
+
+// Array urutan unggulan dari body { order: [id...] } atau body array langsung.
+function parseFeaturedOrder(input) {
+  const raw = Array.isArray(input) ? input : input?.order;
+  if (!Array.isArray(raw) || raw.length > 12) return null;
+  const order = raw.map(id => String(id ?? "").trim());
+  if (order.some(id => !id) || new Set(order).size !== order.length) return null;
+  return order;
 }
 
 // Validasi kolom teks wajib produk (nama, SKU, kategori, satuan).
@@ -686,7 +813,8 @@ async function purgeExpiredDeletedProducts(pool, uploadDir = UPLOAD_DIR) {
 function createApp({pool, sessionStore, env = process.env}) {
   const app = express();
   app.disable("x-powered-by");
-  if (env.TRUST_PROXY) app.set("trust proxy", Number(env.TRUST_PROXY) || env.TRUST_PROXY);
+  // Percayai satu reverse proxy (Cloudflare/NGINX) untuk req.secure, protocol, ip.
+  app.set("trust proxy", 1);
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
@@ -696,19 +824,29 @@ function createApp({pool, sessionStore, env = process.env}) {
     }
   }));
   app.use(express.json({limit: "64kb"}));
+  // Dipasang SEBELUM session agar wrapper-nya berjalan setelah express-session
+  // menulis header Set-Cookie.
+  app.use(sessionCookieMaxAge);
   app.use(session({
     name: "cipta_jaya_session",
     secret: env.SESSION_SECRET,
-    store: sessionStore,
+    store: sessionStore, // undefined -> MemoryStore (sesi hilang saat server restart)
+    genid: () => randomBytes(32).toString("hex"), // token sesi 64 karakter hex
     resave: false,
     saveUninitialized: false,
+    rolling: true, // kirim ulang Set-Cookie dengan expiry terbaru
     cookie: {
       httpOnly: true,
-      sameSite: "lax",
-      secure: env.SESSION_COOKIE_SECURE === "true",
-      maxAge: SESSION_MAX_AGE
+      sameSite: "strict",
+      secure: false, // ditentukan per request oleh isSecureRequest()
+      path: "/",
+      maxAge: SESSION_IDLE_TIMEOUT_MS
     }
   }));
+  app.use((req, res, next) => {
+    applySessionCookieOptions(req);
+    next();
+  });
   app.use((req, res, next) => {
     const origin = req.get("origin");
     if (origin && env.NODE_ENV !== "production") {
@@ -739,13 +877,6 @@ function createApp({pool, sessionStore, env = process.env}) {
     next();
   });
 
-  const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 10,
-    standardHeaders: "draft-7",
-    legacyHeaders: false,
-    message: {message: "Terlalu banyak percobaan masuk. Coba lagi beberapa saat."}
-  });
   const checkoutLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 20,
@@ -753,11 +884,50 @@ function createApp({pool, sessionStore, env = process.env}) {
     legacyHeaders: false,
     message: {message: "Terlalu banyak permintaan checkout. Coba lagi sebentar."}
   });
-  const requireAdmin = (req, res, next) => {
-    if (req.session.user?.role !== "admin") {
-      return res.status(401).json({message: "Silakan masuk sebagai admin."});
+
+  // === Anti brute-force login per IP (in-memory) ===
+  const loginFailures = new Map(); // ip -> {count, firstAt}
+  const loginClientIp = req => String(req.headers["cf-connecting-ip"] || req.ip || "").trim() || "unknown";
+  const activeLoginFailure = ip => {
+    const entry = loginFailures.get(ip);
+    if (!entry) return null;
+    if (Date.now() - entry.firstAt >= LOGIN_FAILURE_WINDOW_MS) {
+      loginFailures.delete(ip);
+      return null;
+    }
+    return entry;
+  };
+  const loginRateLimit = (req, res, next) => {
+    const entry = activeLoginFailure(loginClientIp(req));
+    if (entry && entry.count >= LOGIN_FAILURE_LIMIT) {
+      return res.status(429).json({message: "Terlalu banyak percobaan login gagal. Silakan coba lagi dalam 15 menit."});
     }
     next();
+  };
+  const recordLoginFailure = req => {
+    const ip = loginClientIp(req);
+    const entry = activeLoginFailure(ip);
+    if (entry) entry.count += 1;
+    else loginFailures.set(ip, {count: 1, firstAt: Date.now()});
+  };
+  const resetLoginFailures = req => loginFailures.delete(loginClientIp(req));
+
+  const requireAdmin = (req, res, next) => {
+    if (req.session?.user?.role !== "admin") {
+      return res.status(401).json({message: "Silakan masuk sebagai admin."});
+    }
+    if (!req.session.expiresAt || Date.now() >= req.session.expiresAt) {
+      return req.session.destroy(() => res.status(401).json({message: "Silakan masuk sebagai admin."}));
+    }
+    // Sliding expiration: perpanjang sesi selama admin aktif.
+    const timeoutMs = Number(req.session.timeoutMs) || SESSION_IDLE_TIMEOUT_MS;
+    req.session.expiresAt = Date.now() + timeoutMs;
+    req.session.cookie.maxAge = timeoutMs;
+    applySessionCookieOptions(req);
+    req.session.save(error => {
+      if (error) return next(error);
+      next();
+    });
   };
   const publicConfig = {
     whatsappNumber: String(env.WHATSAPP_NUMBER || "").replace(/\D/g, "")
@@ -776,12 +946,22 @@ function createApp({pool, sessionStore, env = process.env}) {
       next(error);
     }
   });
+  // Pengaturan publik yang dibutuhkan etalase halaman awal.
+  app.get("/api/settings", async (req, res, next) => {
+    try {
+      res.json(await readAppSettings(pool));
+    } catch (error) {
+      next(error);
+    }
+  });
   const handleAdminLogin = async (req, res, next) => {
     const username = String(req.body?.username || "").trim();
     const password = String(req.body?.password || "");
     if (!username || !password || username.length > 80) {
       return res.status(400).json({message: "Username dan kata sandi wajib diisi."});
     }
+    const rememberMe = req.body?.rememberMe === true || req.body?.rememberMe === "true";
+    const timeoutMs = rememberMe ? REMEMBER_ME_TIMEOUT_MS : SESSION_IDLE_TIMEOUT_MS;
     try {
       const [rows] = await pool.execute(
         "SELECT id, username, password_hash, display_name, role FROM admins WHERE username = ? LIMIT 1",
@@ -789,11 +969,18 @@ function createApp({pool, sessionStore, env = process.env}) {
       );
       const admin = rows[0];
       if (!admin || !(await bcrypt.compare(password, admin.password_hash))) {
+        recordLoginFailure(req);
         return res.status(401).json({message: "Username atau kata sandi tidak cocok."});
       }
+      resetLoginFailures(req);
+      // Regenerasi sesi: token acak baru, sesi lama dihapus.
       req.session.regenerate(error => {
         if (error) return next(error);
         req.session.user = {id: admin.id, username: admin.username, name: admin.display_name, role: admin.role};
+        req.session.timeoutMs = timeoutMs;
+        req.session.expiresAt = Date.now() + timeoutMs;
+        req.session.cookie.maxAge = timeoutMs;
+        applySessionCookieOptions(req);
         req.session.save(saveError => {
           if (saveError) return next(saveError);
           res.json({user: req.session.user});
@@ -803,13 +990,22 @@ function createApp({pool, sessionStore, env = process.env}) {
       next(error);
     }
   };
-  app.post("/api/admin/login", loginLimiter, handleAdminLogin);
-  app.post("/api/login", loginLimiter, handleAdminLogin);
+  app.post("/api/admin/login", loginRateLimit, handleAdminLogin);
+  app.post("/api/login", loginRateLimit, handleAdminLogin);
   app.get("/api/admin/me", requireAdmin, (req, res) => res.json({user: req.session.user}));
+  // Cek ringan sesi aktif; requireAdmin sekaligus memperpanjang sliding timeout.
+  app.get("/api/admin/session", requireAdmin, (req, res) => {
+    res.json({authenticated: true, admin: req.session.user});
+  });
   app.post("/api/admin/logout", requireAdmin, (req, res, next) => {
     req.session.destroy(error => {
       if (error) return next(error);
-      res.clearCookie("cipta_jaya_session", {httpOnly: true, sameSite: "lax", secure: env.SESSION_COOKIE_SECURE === "true"});
+      res.clearCookie("cipta_jaya_session", {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: isSecureRequest(req),
+        path: "/"
+      });
       res.status(204).end();
     });
   });
@@ -818,27 +1014,51 @@ function createApp({pool, sessionStore, env = process.env}) {
   app.get("/api/admin/settings", requireAdmin, async (req, res, next) => {
     try {
       await ensureAppSettings(pool);
-      res.json({reservation_hours: await getReservationHours(pool)});
+      res.json(await readAppSettings(pool));
     } catch (error) {
       next(error);
     }
   });
   app.put("/api/admin/settings", requireAdmin, async (req, res, next) => {
-    const raw = req.body?.reservation_hours;
-    const value = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")
-      ? Number(raw)
-      : Number.NaN;
-    if (!Number.isInteger(value) || value < RESERVATION_HOURS_MIN || value > RESERVATION_HOURS_MAX) {
-      return res.status(400).json({message: "reservation_hours harus bilangan bulat antara 1 sampai 168 jam."});
+    const updates = [];
+    if (req.body?.reservation_hours !== undefined) {
+      const raw = req.body.reservation_hours;
+      const value = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")
+        ? Number(raw)
+        : Number.NaN;
+      if (!Number.isInteger(value) || value < RESERVATION_HOURS_MIN || value > RESERVATION_HOURS_MAX) {
+        return res.status(400).json({message: "reservation_hours harus bilangan bulat antara 1 sampai 168 jam."});
+      }
+      updates.push([RESERVATION_SETTING_KEY, String(value)]);
+    }
+    if (req.body?.featured_slots !== undefined) {
+      const raw = req.body.featured_slots;
+      const value = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")
+        ? Number(raw)
+        : Number.NaN;
+      if (!FEATURED_SLOTS_ALLOWED.has(value)) {
+        return res.status(400).json({message: "featured_slots harus bernilai 4, 8, atau 12."});
+      }
+      updates.push([FEATURED_SETTING_KEY, String(value)]);
+    }
+    if (!updates.length) {
+      return res.status(400).json({message: "Tidak ada pengaturan yang diubah."});
     }
     try {
       await ensureAppSettings(pool);
-      await pool.execute(
-        `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE setting_value = ?`,
-        [RESERVATION_SETTING_KEY, String(value), String(value)]
-      );
-      res.json({reservation_hours: value});
+      for (const [key, value] of updates) {
+        await pool.execute(
+          `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+           ON DUPLICATE KEY UPDATE setting_value = ?`,
+          [key, value, value]
+        );
+      }
+      const response = await readAppSettings(pool);
+      for (const [key, value] of updates) {
+        if (key === RESERVATION_SETTING_KEY) response.reservation_hours = Number(value);
+        if (key === FEATURED_SETTING_KEY) response.featured_slots = Number(value);
+      }
+      res.json(response);
     } catch (error) {
       next(error);
     }
@@ -965,12 +1185,15 @@ function createApp({pool, sessionStore, env = process.env}) {
     }
     if (req.query.status === "ready") conditions.push("p.stock_qty > 0");
     if (req.query.status === "out") conditions.push("p.stock_qty = 0");
-    const sort = {
-      "price-asc": "p.price ASC, p.name ASC",
-      "price-desc": "p.price DESC, p.name ASC",
-      name: "p.name ASC",
-      popular: "p.sold_count DESC, p.name ASC"
-    }[req.query.sort] || "p.featured DESC, p.name ASC";
+    // Etalase unggulan selalu mengikuti urutan yang disimpan admin.
+    const sort = req.query.featured === "true"
+      ? "COALESCE(p.featured_order, 999) ASC, p.id ASC"
+      : ({
+          "price-asc": "p.price ASC, p.name ASC",
+          "price-desc": "p.price DESC, p.name ASC",
+          name: "p.name ASC",
+          popular: "p.sold_count DESC, p.name ASC"
+        }[req.query.sort] || "p.featured DESC, p.name ASC");
     const limit = Math.min(500, Math.max(1, Number.parseInt(req.query.limit, 10) || 500));
     const where = conditions.join(" AND ");
     try {
@@ -1076,6 +1299,67 @@ function createApp({pool, sessionStore, env = process.env}) {
       next(error);
     }
   });
+  // Daftar produk unggulan terurut untuk panel Manajemen Produk Unggulan.
+  app.get("/api/admin/featured-products", requireAdmin, async (req, res, next) => {
+    try {
+      const [rows] = await pool.execute(
+        `SELECT * FROM products
+         WHERE featured = 1 AND deleted_at IS NULL
+         ORDER BY COALESCE(featured_order, 999) ASC, id ASC`
+      );
+      res.json({
+        data: (Array.isArray(rows) ? rows : []).map(productView),
+        featured_slots: await getFeaturedSlots(pool)
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Simpan urutan produk unggulan: featured_order = 1, 2, 3, ...
+  app.put("/api/admin/featured-order", requireAdmin, async (req, res, next) => {
+    const order = parseFeaturedOrder(req.body);
+    if (!order) {
+      return res.status(400).json({message: "Urutan produk unggulan tidak valid. Kirim array ID unik maksimal 12."});
+    }
+    let connection;
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      if (order.length) {
+        const placeholders = order.map(() => "?").join(",");
+        const [rows] = await connection.execute(
+          `SELECT id FROM products
+           WHERE id IN (${placeholders}) AND featured = 1 AND deleted_at IS NULL FOR UPDATE`,
+          order
+        );
+        if (!Array.isArray(rows) || rows.length !== order.length) {
+          throw httpError(400, "Urutan berisi produk yang tidak ditemukan atau bukan produk unggulan.");
+        }
+      }
+      await connection.execute("UPDATE products SET featured_order = NULL WHERE featured = 1 AND deleted_at IS NULL");
+      for (let index = 0; index < order.length; index += 1) {
+        await connection.execute(
+          "UPDATE products SET featured_order = ? WHERE id = ?",
+          [index + 1, order[index]]
+        );
+      }
+      await connection.commit();
+      res.json({
+        message: "Urutan produk unggulan berhasil disimpan.",
+        data: order.map((id, index) => ({id, featured_order: index + 1}))
+      });
+    } catch (error) {
+      if (connection) {
+        try { await connection.rollback(); } catch { /* transaksi mungkin sudah berakhir */ }
+      }
+      if (error.status) return res.status(error.status).json({message: error.message, error: error.message});
+      next(error);
+    } finally {
+      if (connection) connection.release();
+    }
+  });
+
   // Nama produk yang sama persis tidak boleh ada dua; saat edit, kecualikan produk itu sendiri.
   async function findDuplicateName(name, excludeId = null) {
     if (excludeId === null) {
@@ -1099,10 +1383,14 @@ function createApp({pool, sessionStore, env = process.env}) {
       : await pool.execute(`${base} AND id <> ?`, [String(excludeId)]);
     return Number(rows[0]?.total || 0);
   }
-  // Validasi maksimal 4 produk unggulan; `excludeId` mengecualikan produk itu sendiri saat edit.
+  function featuredLimitMessage(count, limit) {
+    return `Gagal: Slot produk unggulan sudah penuh (${count}/${limit}). Tambah slot hingga kelipatan 4 (maks. 12) melalui menu Pengaturan.`;
+  }
+  // Validasi slot unggulan sesuai pengaturan aktif; `excludeId` mengecualikan produk saat edit.
   async function checkFeaturedLimit(excludeId = null) {
+    const limit = await getFeaturedSlots(pool);
     const featuredCount = await countFeaturedProducts(excludeId);
-    return featuredCount >= MAX_FEATURED_PRODUCTS ? FEATURED_LIMIT_MESSAGE : null;
+    return featuredCount >= limit ? featuredLimitMessage(featuredCount, limit) : null;
   }
 
   async function handleCreateProduct(req, res, next) {
@@ -1116,20 +1404,22 @@ function createApp({pool, sessionStore, env = process.env}) {
       if (await findDuplicateName(product.name)) {
         return respondProductError(res, DUPLICATE_NAME_MESSAGE, "name");
       }
-      // Validasi maksimal 4 produk unggulan.
-      if (product.featured && await checkFeaturedLimit(null)) {
-        return respondProductError(res, FEATURED_LIMIT_MESSAGE, "featured");
+      // Validasi slot produk unggulan sesuai pengaturan aktif.
+      if (product.featured) {
+        const featuredError = await checkFeaturedLimit(null);
+        if (featuredError) return respondProductError(res, featuredError, "featured");
       }
       const [existing] = await pool.execute("SELECT id FROM products WHERE slug = ? LIMIT 1", [baseSlug]);
       const slug = existing.length ? `${baseSlug}-${id.slice(0, 8)}` : baseSlug;
+      const featuredOrder = product.featured ? await nextFeaturedOrder(pool) : null;
       await pool.execute(
         `INSERT INTO products
           (id, name, slug, sku, category, description, price, wholesale_price, wholesale_min,
-           unit, stock_qty, image, gallery, benefits, specifications, featured, published)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           unit, stock_qty, image, gallery, benefits, specifications, featured, featured_order, published)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, product.name, slug, product.sku, product.category, product.description, product.price,
           product.wholesalePrice, product.wholesaleMin, product.unit, product.stockQty, product.image,
-          product.gallery, product.benefits, product.specifications, product.featured, product.published]
+          product.gallery, product.benefits, product.specifications, product.featured, featuredOrder, product.published]
       );
       const [rows] = await pool.execute("SELECT * FROM products WHERE id = ?", [id]);
       res.status(201).json({data: productView(rows[0])});
@@ -1150,19 +1440,21 @@ function createApp({pool, sessionStore, env = process.env}) {
       if (await findDuplicateName(product.name, id)) {
         return respondProductError(res, DUPLICATE_NAME_MESSAGE, "name");
       }
-      // Validasi maksimal 4 produk unggulan, kecualikan produk itu sendiri.
-      if (product.featured && await checkFeaturedLimit(id)) {
-        return respondProductError(res, FEATURED_LIMIT_MESSAGE, "featured");
+      // Validasi slot produk unggulan, kecualikan produk itu sendiri.
+      if (product.featured) {
+        const featuredError = await checkFeaturedLimit(id);
+        if (featuredError) return respondProductError(res, featuredError, "featured");
       }
+      const featuredOrder = await resolveFeaturedOrder(pool, id, product.featured);
       await pool.execute(
         `UPDATE products SET name = ?, sku = ?, category = ?, description = ?, price = ?,
           wholesale_price = ?, wholesale_min = ?, unit = ?, stock_qty = ?, image = ?,
-          gallery = ?, benefits = ?, specifications = ?, featured = ?, published = ?
+          gallery = ?, benefits = ?, specifications = ?, featured = ?, featured_order = ?, published = ?
          WHERE id = ?`,
         [product.name, product.sku, product.category, product.description, product.price,
           product.wholesalePrice, product.wholesaleMin, product.unit, product.stockQty, product.image,
-          product.gallery, product.benefits, product.specifications, product.featured, product.published,
-          id]
+          product.gallery, product.benefits, product.specifications, product.featured, featuredOrder,
+          product.published, id]
       );
       const [rows] = await pool.execute("SELECT * FROM products WHERE id = ?", [id]);
       if (!rows.length) return res.status(404).json({message: "Produk tidak ditemukan."});
@@ -1212,19 +1504,30 @@ function createApp({pool, sessionStore, env = process.env}) {
     }
     const fields = [];
     const values = [];
-    let markingFeatured = false;
+    let featuredValue = null;
     for (const [key, value] of entries) {
       const [column, normalize] = allowed[key];
       const normalized = normalize(value);
       if (normalized === null) return res.status(400).json({message: `Nilai ${key} tidak valid.`});
-      if (key === "featured" && normalized === 1) markingFeatured = true;
+      if (key === "featured") featuredValue = normalized;
       fields.push(`${column} = ?`);
       values.push(normalized);
     }
     try {
-      // Validasi maksimal 4 produk unggulan, kecualikan produk itu sendiri.
-      if (markingFeatured && await checkFeaturedLimit(String(req.params.id))) {
-        return respondProductError(res, FEATURED_LIMIT_MESSAGE, "featured");
+      // Validasi slot produk unggulan, kecualikan produk itu sendiri.
+      if (featuredValue === 1) {
+        const featuredError = await checkFeaturedLimit(String(req.params.id));
+        if (featuredError) return respondProductError(res, featuredError, "featured");
+      }
+      // Isi nomor urut saat diunggulkan; kosongkan saat dilepas.
+      if (featuredValue === 1) {
+        const [currentRows] = await pool.execute("SELECT featured_order FROM products WHERE id = ? LIMIT 1", [String(req.params.id)]);
+        if (currentRows?.[0]?.featured_order == null) {
+          fields.push("featured_order = ?");
+          values.push(await nextFeaturedOrder(pool));
+        }
+      } else if (featuredValue === 0) {
+        fields.push("featured_order = NULL");
       }
       await pool.execute(
         `UPDATE products SET ${fields.join(", ")} WHERE id = ?`,
@@ -1644,8 +1947,16 @@ function createApp({pool, sessionStore, env = process.env}) {
     if (req.session.user?.role !== "admin") return res.redirect("/login/login.html");
     res.sendFile(path.join(FRONTEND_ROOT, "dashboard", "pengaturan.html"));
   });
+  app.get("/dashboard/produk-unggulan.html", (req, res) => {
+    if (req.session.user?.role !== "admin") return res.redirect("/login/login.html");
+    res.sendFile(path.join(FRONTEND_ROOT, "dashboard", "produk-unggulan.html"));
+  });
   // Sajikan folder uploads dan halaman.awal sebagai file statis
   app.use("/uploads", express.static(UPLOADS_ROOT, {index: false}));
+  // Kompatibilitas URL gambar lama yang masih tersimpan di uploads repo.
+  if (path.resolve(LEGACY_UPLOADS_ROOT) !== path.resolve(UPLOADS_ROOT)) {
+    app.use("/uploads", express.static(LEGACY_UPLOADS_ROOT, {index: false}));
+  }
   app.use(express.static(path.join(FRONTEND_ROOT, "halaman.awal"), {index: false}));
   app.use(express.static(FRONTEND_ROOT, {index: false}));
   app.use("/api", (req, res) => res.status(404).json({message: "Endpoint API tidak ditemukan."}));
@@ -1672,5 +1983,6 @@ module.exports = {
   purgeExpiredDeletedProducts,
   collectProductPhotoPaths,
   resolveProductPhotoPath,
-  ensureAppSettings
+  ensureAppSettings,
+  ensureProductFeaturedOrder
 };

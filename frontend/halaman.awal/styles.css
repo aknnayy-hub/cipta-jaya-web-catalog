@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
+
 :root {
   color-scheme: light;
   font-family: "DM Sans", "Segoe UI", Arial, sans-serif;
@@ -256,25 +258,29 @@ svg {
 .nav-link.active {
   background: var(--red);
   color: #fff;
+  font-weight: 600;
 }
 
 .header-actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
 }
 
 .cart-button {
-  display: flex;
-  min-height: 34px;
+  display: inline-flex;
+  height: 40px;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
+  gap: 8px;
+  padding: 0 12px;
   border: 1px solid #e2e8f1;
-  border-radius: 8px;
+  border-radius: 10px;
   background: #fff;
   color: #28354b;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
 }
 
 .cart-button:hover {
@@ -284,32 +290,34 @@ svg {
 
 .cart-icon-wrap {
   position: relative;
+  display: grid;
+  place-items: center;
 }
 
 .cart-icon-wrap svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 
 .cart-count {
   position: absolute;
-  top: -8px;
-  right: -7px;
+  top: -6px;
+  right: -8px;
   display: grid;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 99px;
   background: var(--red);
   color: #fff;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
 }
 
 .cart-total {
-  font-size: 9px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -333,12 +341,19 @@ svg {
 
 /* WA Toko: gaya netral berbingkai halus (tanpa hijau solid) */
 .whatsapp-button {
-  min-height: 33px;
-  padding-inline: 12px;
+  display: inline-flex;
+  height: 40px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
   border: 1px solid var(--line, #e2e8f4);
+  border-radius: 10px;
   background: #fff;
   color: var(--ink, #17243b);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -354,8 +369,8 @@ svg {
 }
 
 .whatsapp-button svg {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 
 .profile-avatar {
@@ -756,7 +771,7 @@ svg {
 }
 
 .store-profile-copy p {
-  margin: 0 0 12px;
+  margin: 0;
   color: #475569;
   font-size: 15px;
   line-height: 1.65;
@@ -767,7 +782,7 @@ svg {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  margin-top: 8px;
+  margin-top: 14px;
   color: var(--red);
   font-size: 14px;
   font-weight: 700;
@@ -2160,3 +2175,205 @@ svg {
   }
 }
 
+
+/* === Tipografi disamakan dengan halaman Katalog Produk === */
+body {
+  font-family: "DM Sans", "Segoe UI", Arial, sans-serif;
+  font-size: 16px;
+}
+.brand-copy b { font-size: 15px; }
+.header-search input { font-size: 13px; }
+.nav-link { font-size: 13px; }
+.cart-total { font-size: 12px; }
+.whatsapp-button { font-size: 13px; }
+
+.product-info {
+  min-height: 0;
+  padding: 16px;
+  gap: 8px;
+}
+.product-category {
+  margin: 0;
+  color: #596681;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.product-title {
+  min-height: 0;
+  color: var(--navy);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.product-description {
+  min-height: 0;
+  margin: 0;
+  color: #596681;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.catalog-callout b {
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.catalog-callout p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.button-light {
+  min-height: 38px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.button-light span { font-size: 18px; }
+
+/* Etalase unggulan: 4 kartu per baris, baris terakhir rata tengah. */
+.featured-section {
+  height: auto;
+}
+#productGrid {
+  display: flex;
+  height: auto;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 20px;
+}
+#productGrid .product-card {
+  flex: 0 1 calc(25% - 15px);
+  width: calc((100% - 60px) / 4);
+  max-width: calc((100% - 60px) / 4);
+}
+
+/* Mobile: kartu toko ringkas + produk unggulan dalam grid 2 kolom. */
+@media (max-width: 768px) {
+  .store-profile-card {
+    align-items: center;
+    gap: 14px;
+    padding: 16px;
+  }
+  .store-profile-media {
+    width: 100%;
+    min-height: 0;
+    max-height: 180px;
+    aspect-ratio: 16 / 9;
+  }
+  .store-profile-copy h2 {
+    font-size: 1.15rem;
+  }
+  .store-profile-copy p {
+    font-size: .875rem;
+    line-height: 1.55;
+  }
+
+  .product-grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  #productGrid .product-card {
+    display: flex;
+    width: calc(50% - 4px);
+    max-width: calc(50% - 4px);
+    min-width: 0;
+    flex: 0 0 calc(50% - 4px);
+    flex-direction: column;
+  }
+  .product-image-wrap {
+    aspect-ratio: 4 / 3;
+  }
+  .product-image-wrap img {
+    object-fit: cover;
+  }
+  .product-info {
+    flex: 1;
+    min-width: 0;
+    gap: 6px;
+    padding: 10px;
+  }
+  .product-category {
+    font-size: .7rem;
+    line-height: 1.3;
+  }
+  .product-title {
+    font-size: .85rem;
+    line-height: 1.35;
+    -webkit-line-clamp: 2;
+  }
+  .product-description {
+    font-size: .75rem;
+    line-height: 1.4;
+    -webkit-line-clamp: 2;
+  }
+
+  /* Padat ala marketplace: aturan terakhir agar menang dari aturan di atas. */
+  .page-width {
+    width: 100%;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .featured-section,
+  .benefits-section {
+    padding: 16px 0;
+  }
+  .product-heading {
+    margin-bottom: 12px;
+  }
+  .section-heading h2,
+  .product-heading h2 {
+    font-size: 16px;
+  }
+  .section-description {
+    font-size: 11px;
+    line-height: 1.45;
+  }
+
+  .product-grid,
+  .products-grid {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    gap: 8px !important;
+  }
+  #productGrid .product-card {
+    min-width: 0;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .product-image-wrap {
+    width: 100%;
+    height: 110px;
+    aspect-ratio: auto;
+  }
+  .product-image-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .product-info {
+    gap: 2px;
+    padding: 8px;
+  }
+  .product-category {
+    margin-bottom: 2px;
+    font-size: 10px;
+  }
+  .product-title {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .product-description {
+    display: none;
+  }
+}

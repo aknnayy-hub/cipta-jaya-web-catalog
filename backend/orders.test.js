@@ -14,6 +14,7 @@ function makePool({products = [], orders = [], items = []} = {}) {
   const stockUpdates = [];
   const orderUpdates = [];
   const itemDeletes = [];
+  const featuredOrderUpdates = [];
 
   const connection = {
     async beginTransaction() {},
@@ -35,6 +36,10 @@ function makePool({products = [], orders = [], items = []} = {}) {
       }
       if (sql.startsWith("DELETE FROM order_items")) {
         itemDeletes.push(params);
+        return [{affectedRows: 1}, []];
+      }
+      if (sql.startsWith("UPDATE products SET featured_order")) {
+        featuredOrderUpdates.push({sql, params});
         return [{affectedRows: 1}, []];
       }
       if (sql.startsWith("UPDATE products")) {
@@ -82,6 +87,7 @@ function makePool({products = [], orders = [], items = []} = {}) {
     stockUpdates,
     orderUpdates,
     itemDeletes,
+    featuredOrderUpdates,
     async getConnection() {
       return connection;
     },
@@ -407,4 +413,40 @@ test("confirm rejects a product in the trash while order history keeps readable 
     /Produk "Semen Test" sudah dihapus\/diarsipkan\. Hapus item tersebut dari pesanan terlebih dahulu sebelum konfirmasi\./
   );
   assert.equal(pool.stockUpdates.length, 0);
+});
+
+test("PUT /api/admin/featured-order menyimpan urutan featured_order", async t => {
+  const pool = makePool({
+    products: [
+      {id: "prod-1", name: "Semen Test", price: 1000, stock_qty: 10, featured: 1, featured_order: 1},
+      {id: "prod-2", name: "Besi Test", price: 2000, stock_qty: 5, featured: 1, featured_order: 2}
+    ],
+    orders: [],
+    items: []
+  });
+  const {server, base} = await startApp(pool);
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const {cookie} = await login(base);
+  const headers = {"Content-Type": "application/json", Cookie: cookie};
+
+  const response = await fetch(`${base}/api/admin/featured-order`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({order: ["prod-2", "prod-1"]})
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, [
+    {id: "prod-2", featured_order: 1},
+    {id: "prod-1", featured_order: 2}
+  ]);
+  assert.ok(pool.featuredOrderUpdates.some(call => call.sql.includes("featured_order = NULL")));
+  assert.ok(pool.featuredOrderUpdates.some(call => call.params[0] === 1 && call.params[1] === "prod-2"));
+  assert.ok(pool.featuredOrderUpdates.some(call => call.params[0] === 2 && call.params[1] === "prod-1"));
+
+  const duplicate = await fetch(`${base}/api/admin/featured-order`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({order: ["prod-1", "prod-1"]})
+  });
+  assert.equal(duplicate.status, 400);
 });

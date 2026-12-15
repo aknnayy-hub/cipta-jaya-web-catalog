@@ -207,7 +207,7 @@ test("CRUD kredensial admin, hash bcrypt, dan proteksi penghapusan", async t => 
   assert.match((await lastDelete.json()).message, /terakhir/);
 });
 
-test("pengaturan reservation_hours dapat dibaca, diubah, dan divalidasi", async t => {
+test("pengaturan reservation_hours dan featured_slots dapat dibaca, diubah, dan divalidasi", async t => {
   const {base, cookie, close} = await startAdminApp();
   t.after(close);
   const auth = {Cookie: cookie};
@@ -215,19 +215,40 @@ test("pengaturan reservation_hours dapat dibaca, diubah, dan divalidasi", async 
 
   const initial = await fetch(`${base}/api/admin/settings`, {headers: auth});
   assert.equal(initial.status, 200);
-  assert.equal((await initial.json()).reservation_hours, 24);
+  const initialPayload = await initial.json();
+  assert.equal(initialPayload.reservation_hours, 24);
+  assert.equal(initialPayload.featured_slots, 4);
 
   const saved = await fetch(`${base}/api/admin/settings`, {
-    method: "PUT", headers: jsonAuth, body: JSON.stringify({reservation_hours: 48})
+    method: "PUT", headers: jsonAuth, body: JSON.stringify({reservation_hours: 48, featured_slots: 8})
   });
   assert.equal(saved.status, 200);
-  assert.equal((await saved.json()).reservation_hours, 48);
-  assert.equal((await (await fetch(`${base}/api/admin/settings`, {headers: auth})).json()).reservation_hours, 48);
+  const savedPayload = await saved.json();
+  assert.equal(savedPayload.reservation_hours, 48);
+  assert.equal(savedPayload.featured_slots, 8);
+  const reloaded = await (await fetch(`${base}/api/admin/settings`, {headers: auth})).json();
+  assert.equal(reloaded.reservation_hours, 48);
+  assert.equal(reloaded.featured_slots, 8);
 
   for (const invalid of [0, 169, 1.5, "abc", ""]) {
     const response = await fetch(`${base}/api/admin/settings`, {
       method: "PUT", headers: jsonAuth, body: JSON.stringify({reservation_hours: invalid})
     });
     assert.equal(response.status, 400, `reservation_hours ${JSON.stringify(invalid)} harus ditolak`);
+  }
+
+  // Hanya kelipatan 4 sampai 12 yang diterima.
+  for (const invalid of [0, 3, 5, 13, 16, 1.5, "abc"]) {
+    const response = await fetch(`${base}/api/admin/settings`, {
+      method: "PUT", headers: jsonAuth, body: JSON.stringify({featured_slots: invalid})
+    });
+    assert.equal(response.status, 400, `featured_slots ${JSON.stringify(invalid)} harus ditolak`);
+  }
+  for (const valid of [4, 8, 12]) {
+    const response = await fetch(`${base}/api/admin/settings`, {
+      method: "PUT", headers: jsonAuth, body: JSON.stringify({featured_slots: valid})
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).featured_slots, valid);
   }
 });

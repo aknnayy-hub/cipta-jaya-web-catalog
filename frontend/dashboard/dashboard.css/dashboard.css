@@ -127,8 +127,8 @@
 .settings-card-body>p{margin:6px 0 0;color:#5e6b85;font-size:12px;line-height:1.6}
 .settings-form{display:grid;gap:10px;margin-top:16px}
 .settings-form label{display:grid;gap:6px;color:#36445f;font-size:12px;font-weight:600}
-.settings-form input{width:100%;height:40px;padding:0 11px;border:1px solid #dce3f2;border-radius:8px;background:#fff;color:#17263d}
-.settings-form input:focus{outline:2px solid #e5232722;border-color:#c90016}
+.settings-form input,.settings-form select{width:100%;height:40px;padding:0 11px;border:1px solid #dce3f2;border-radius:8px;background:#fff;color:#17263d}
+.settings-form input:focus,.settings-form select:focus{outline:2px solid #e5232722;border-color:#c90016}
 .settings-form .primary-button{justify-self:start;margin-top:2px}
 .settings-help{padding:10px 12px;border-radius:9px;background:#eff3ff;color:#4d5a74;font-size:11px;line-height:1.55}
 .admin-users-wrap{margin-top:14px;border-top:1px solid #edf1fa}
@@ -166,3 +166,73 @@
 .order-reservation .order-expiry-date{margin-top:0}
 .order-cancelled-note{padding:10px 12px;border:1px solid #f3dfae;border-radius:9px;background:#fff8e8;color:#7a5600;font-size:11px;line-height:1.55}
 .order-cancelled-note[hidden]{display:none}
+.side-nav .nav-divider{display:block;height:1px;margin:9px 12px;background:#e9edf6}
+.side-nav a.public-link{color:#52617e}
+.side-nav a.public-link:hover{background:#eff3ff;color:#102138}
+
+/* === Tabel Manajemen Barang === */
+.products-table th:nth-child(1){width:7%}
+.products-table th:nth-child(2){width:26%}
+.products-table th:nth-child(3){width:13%}
+.products-table th:nth-child(4){width:8%}
+.products-table th:nth-child(5){width:17%}
+.products-table th:nth-child(6){width:14%}
+.products-table th:nth-child(7){width:15%}
+.products-table td:first-child{width:7%;padding-left:20px}
+.products-table tbody tr{height:auto}
+.stock-cell{display:grid;gap:6px;justify-items:start}
+.stock-qty{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;background:#e7f3eb;color:#087337;font-size:10px;font-weight:700;line-height:1.5;white-space:nowrap}
+.stock-qty.low{background:#fff1d6;color:#9a6400}
+.stock-qty.empty{background:#ffe1df;color:#c91b20}
+.featured-toggle{display:inline-grid;width:20px;height:20px;min-width:20px;padding:0;place-items:center;border:2px solid #cbd5e1;border-radius:50%;background:transparent;color:transparent;font-size:0;line-height:0;transition:border-color .15s,background-color .15s,box-shadow .15s}
+.featured-toggle:hover{border-color:#94a3b8;box-shadow:0 0 0 3px #cbd5e133}
+.featured-toggle.on{border-color:#dc2626;background:#dc2626}
+.featured-toggle.on:hover{box-shadow:0 0 0 3px #dc262633}
+.featured-toggle:not(.on){color:transparent}
+@media(max-width:760px){
+  .products-table{display:block;min-width:0}
+  .products-table thead{display:none}
+  .products-table tbody{display:grid;gap:10px;padding:10px}
+  .products-table tbody tr{display:grid;grid-template-columns:54px minmax(90px,1fr) auto;gap:7px 10px;height:auto;padding:12px;border:1px solid #e3e9f5;border-radius:10px;background:white!important}
+  .products-table tbody td{padding:0}
+  .products-table tbody td:nth-child(1){grid-column:1;grid-row:1 / span 2;padding:0}
+  .products-table tbody td:nth-child(2){grid-column:2;grid-row:1 / span 2}
+  .products-table tbody td:nth-child(3){grid-column:3;grid-row:1 / span 2;align-self:center}
+  .products-table tbody td:nth-child(n+4){grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;min-height:30px;border-top:1px solid #f0f2f7;padding-top:6px}
+  .products-table tbody td:nth-child(4):before{content:"Unggulan";color:#66728a;font-size:11px}
+  .products-table tbody td:nth-child(5):before{content:"Status Stok";color:#66728a;font-size:11px}
+  .products-table tbody td:nth-child(6):before{content:"Publikasi";color:#66728a;font-size:11px}
+  .products-table tbody td:nth-child(7):before{content:"Aksi";color:#66728a;font-size:11px}
+}
+.confirm-copy{margin:0;color:#4d5a74;font-size:13px;line-height:1.6}
+
+/* === Manajemen Produk Unggulan === */
+.side-nav a svg{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.featured-order-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.featured-order-head p{margin:6px 0 0;color:#5e6b85;font-size:12px;line-height:1.6}
+.featured-count{padding:4px 9px;border-radius:99px;background:#eff3ff;color:#53607a;font-size:10px;font-weight:700;white-space:nowrap}
+.featured-slot-list{display:grid;gap:14px;padding:0 20px 20px}
+.featured-row-group h3{margin:0 0 8px;color:#53607a;font-size:12px;letter-spacing:.4px;text-transform:uppercase}
+.featured-row-slots{display:grid;gap:8px}
+.featured-slot{display:grid;grid-template-columns:max-content 40px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border:1px solid #e3e9f5;border-radius:9px;background:#fff}
+.featured-slot.is-empty{grid-template-columns:1fr;border-style:dashed;background:#fafbff;color:#8a94a6;font-size:12px}
+.slot-number{min-width:max-content;flex-shrink:0;color:#53607a;font-size:10px;font-weight:700;white-space:nowrap}
+.slot-thumb{display:grid;width:40px;height:40px;place-items:center;overflow:hidden;border-radius:8px;background:#eff3ff;color:#76869a}
+.slot-thumb img{width:100%;height:100%;object-fit:cover}
+.slot-copy{min-width:0}
+.slot-copy b{display:block;overflow:hidden;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.slot-copy small{color:#68748b;font-size:10px}
+.slot-actions{display:flex;gap:5px}
+.slot-actions button{min-width:28px;height:28px;border:0;border-radius:6px;background:#e7efff;color:#17263d;font-size:12px;font-weight:700}
+.slot-actions button:disabled{opacity:.4;cursor:not-allowed}
+.slot-actions .danger{background:#fde8ea;color:#c90016}
+.featured-slot.is-match{border-color:#dc2626;box-shadow:0 0 0 2px #dc262622}
+.featured-slot.is-dimmed{opacity:.45}
+.featured-order-actions{display:flex;justify-content:flex-end;padding:0 20px 20px}
+@media(max-width:760px){
+  .featured-slot{grid-template-columns:max-content 36px minmax(0,1fr)}
+  .slot-actions{grid-column:1 / -1;justify-content:flex-end}
+  .featured-slot-list{padding:0 14px 16px}
+  .featured-order-actions{padding:0 14px 16px}
+}
+.slot-empty-label{color:#8a94a6;font-size:12px;font-weight:600}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8ff">
+  <title>Produk Unggulan | Cipta Jaya</title>
+  <link rel="stylesheet" href="dashboard.css/dashboard.css">
+  <script src="/config.js"></script>
+  <script src="dashboard.java/produk-unggulan.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="dashboard.html" aria-label="Cipta Jaya Admin Portal">
+        <img src="../login/login&logo.assets/logo_cipta_jaya.png" alt="">
+        <span><b>CIPTA JAYA</b><small>Admin Portal</small></span>
+      </a>
+      <div class="staff"><div class="avatar avatar-staff">SG</div><span><b>Staff Gudang</b><small>Superadmin</small></span></div>
+      <nav class="side-nav" aria-label="Navigasi admin">
+        <a href="dashboard.html"><span>▤</span> Kelola Produk</a>
+        <a class="active" href="produk-unggulan.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"></path></svg> Produk Unggulan</a>
+        <a href="konfirmasi-pesanan.html"><span>▣</span> Konfirmasi Pesanan <b class="nav-badge" id="pendingOrderBadge" hidden>0</b></a>
+        <a href="pengaturan.html"><span>⚙</span> Pengaturan</a>
+        <span class="nav-divider" aria-hidden="true"></span>
+        <a class="public-link" href="../katalog/katalog.html"><span>↗</span> Kembali ke Katalog</a>
+      </nav>
+      <a class="logout" href="../login/login.html" data-logout><span>⇥</span> Keluar Sistem</a>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="menu-button" id="menuButton" aria-label="Buka menu" aria-expanded="false">☰</button>
+        <label class="global-search"><span>⌕</span><input id="globalSearch" type="search" placeholder="Cari produk unggulan..." aria-label="Cari produk unggulan"></label>
+        <div class="top-actions"><a href="https://wa.me/62895366125869" target="_blank" rel="noopener noreferrer" class="whatsapp"><span>▤</span> CS WhatsApp</a><span class="top-divider"></span><div class="user"><div class="avatar">BP</div><span><b>Budi P.</b><small>Staf Toko</small></span></div><a class="exit" href="../login/login.html" data-logout>⇥ <span>Keluar</span></a></div>
+      </header>
+
+      <section class="content">
+        <div class="page-heading">
+          <div>
+            <div class="title-line"><h1>Manajemen Produk Unggulan</h1><span class="store-pill"><i></i> Toko Cipta Jaya</span></div>
+            <p>Atur kuota tampilan dan urutan produk unggulan di halaman utama.</p>
+          </div>
+          <button class="primary-button" type="button" id="reloadFeatured"><span>↻</span> Muat Ulang</button>
+        </div>
+
+        <div class="settings-grid">
+          <section class="table-card settings-card" aria-labelledby="featuredQuotaTitle">
+            <div class="settings-card-body">
+              <h2 id="featuredQuotaTitle">Kuota Tampilan Halaman Utama</h2>
+              <p>Jumlah produk unggulan yang ditampilkan di etalase halaman awal. Pilih kelipatan 4 hingga maksimal 3 baris.</p>
+              <form class="settings-form" id="featuredSlotsForm">
+                <label for="featuredSlots">Jumlah Tampilan Produk Unggulan</label>
+                <select id="featuredSlots" name="featured_slots">
+                  <option value="4">4 Produk (1 Baris)</option>
+                  <option value="8">8 Produk (2 Baris)</option>
+                  <option value="12">12 Produk (3 Baris - Maksimal)</option>
+                </select>
+                <div class="settings-help">Kuota ini juga menjadi batas saat menandai produk sebagai unggulan di menu Kelola Produk.</div>
+                <button class="primary-button" type="submit">Simpan Kuota</button>
+              </form>
+            </div>
+          </section>
+
+          <section class="table-card settings-card" aria-labelledby="featuredOrderTitle">
+            <div class="settings-card-body featured-order-head">
+              <div>
+                <h2 id="featuredOrderTitle">Atur Urutan &amp; Tata Letak</h2>
+                <p>Gunakan tombol naik/turun untuk mengatur posisi produk pada etalase halaman utama.</p>
+              </div>
+              <span class="featured-count" id="featuredCount">0 produk unggulan</span>
+            </div>
+            <div class="featured-slot-list" id="featuredSlotList"></div>
+            <div class="featured-order-actions">
+              <button class="primary-button" type="button" id="saveFeaturedOrder">Simpan Urutan</button>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

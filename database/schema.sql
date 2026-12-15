@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS products (
   review_count INT UNSIGNED NOT NULL DEFAULT 0,
   sold_count INT UNSIGNED NOT NULL DEFAULT 0,
   featured TINYINT(1) NOT NULL DEFAULT 0,
+  featured_order INT NULL DEFAULT NULL,
   published TINYINT(1) NOT NULL DEFAULT 0,
   archived TINYINT(1) NOT NULL DEFAULT 0,
   deleted_at DATETIME NULL DEFAULT NULL,
@@ -99,7 +100,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 ) ENGINE=InnoDB;
 
 INSERT IGNORE INTO app_settings (setting_key, setting_value)
-VALUES ('reservation_hours', '24');
+VALUES ('reservation_hours', '24'), ('featured_slots', '4');
 
 -- Catatan migrasi:
 -- CREATE TABLE IF NOT EXISTS tidak mengubah tabel yang sudah ada. Jika database
